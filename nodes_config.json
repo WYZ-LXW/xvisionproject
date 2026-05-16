@@ -1,0 +1,85 @@
+[
+  {
+    "category": "图像处理",
+    "types": [
+      {
+        "id": "LoadImage",
+        "title": "Load Image",
+        "inputs": [],
+        "outputs": [{ "name": "IMAGE", "type": "IMAGE" }],
+        "params": [
+          {
+            "name": "IMAGE",
+            "type": "FILE_SELECTOR",
+            "value": ""
+          }
+        ]
+      },
+      {
+        "id": "SaveImage",
+        "title": "Save Image",
+        "inputs": [{ "name": "IMAGE", "type": "IMAGE" }],
+        "outputs": [{ "name": "IMAGE", "type": "IMAGE" }],
+        "params": [
+          { "name": "filename", "type": "STRING", "value": "E:/Program/MP/SDKVersion/sizectorcameraproject2/data/output/output.png" }
+        ]
+      },
+      {
+        "id": "ResizeImage",
+        "title": "Resize Image",
+        "inputs": [{ "name": "IMAGE", "type": "IMAGE" }],
+        "outputs": [{ "name": "IMAGE", "type": "IMAGE" }],
+        "params": [
+          { "name": "width", "type": "INT", "value": 512, "min": 64, "max": 4096 },
+          { "name": "height", "type": "INT", "value": 512, "min": 64, "max": 4096 }
+        ]
+      }
+    ]
+  },
+  {
+    "category": "采样器",
+    "types": [
+      {
+        "id": "KSampler",
+        "title": "KSampler",
+        "inputs": [
+          { "name": "model", "type": "MODEL" },
+          { "name": "positive", "type": "CONDITIONING" },
+          { "name": "negative", "type": "CONDITIONING" },
+          { "name": "latent_image", "type": "LATENT" }
+        ],
+        "outputs": [{ "name": "LATENT", "type": "LATENT" }],
+        "params": [
+          { "name": "seed", "type": "INT", "value": 123456, "min": 0, "max": 999999999 },
+          { "name": "steps", "type": "INT", "value": 20, "min": 1, "max": 100 },
+          { "name": "cfg", "type": "FLOAT", "value": 7.5, "min": 0, "max": 100 },
+          { "name": "sampler", "type": "ENUM", "value": 0, "options": ["euler", "euler_ancestral", "heun"] }
+        ]
+      }
+    ]
+  },
+  {
+    "category": "条件控制",
+    "types": [
+      {
+        "id": "CLIPTextEncode",
+        "title": "CLIP Text Encode",
+        "inputs": [{"name": "clip", "type": "CLIP"}],
+        "outputs": [{"name": "CONDITIONING", "type": "CONDITIONING"}],
+        "params": [{"name": "text", "type": "STRING", "value": "beautiful scenery"}]
+      },
+      {
+        "id": "EmptyLatentImage",
+        "title": "Empty Latent Image",
+        "inputs": [],
+        "outputs": [
+          {"name": "LATENT", "type": "LATENT"}],
+        "params": [
+          {"name": "width", "type": "INT", "value": 512, "min": 64, "max": 4096},
+          {"name": "height", "type": "INT", "value": 512, "min": 64, "max": 4096},
+          {"name": "batch_size", "type": "INT", "value": 1, "min": 1, "max": 64}
+        ]
+      }
+    ]
+  }
+]
