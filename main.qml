@@ -1,73 +1,308 @@
+﻿pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Shapes
 import QtQuick.Dialogs
 
-// Window {
 ApplicationWindow {
     id: root
-    width: 640
-    height: 480
-    visible: true
-    title: qsTr("Workflow Editor")
 
-    // ── 工具栏占位 ──
-    header: ToolBar{
-        RowLayout{
+    required property var nodeRegistry
+    required property var dataTypeRegistry
+    required property var nodeModel
+    required property var connectionModel
+    required property var workflowManager
+    required property var graphExecutor
+
+    property bool executionRunning: root.graphExecutor ? root.graphExecutor.running : false
+    property var schemaDiagnostics: []
+    property var runtimeDiagnostics: []
+    property var diagnostics: []
+    property var selectedNodeData: null
+    property string diagnosticsTitle: "Diagnostics"
+    property bool suppressNextExecutionError: false
+
+    readonly property int diagnosticCount: root.diagnostics.length
+    readonly property bool diagnosticsHaveErrors: {
+        for (let i = 0; i < root.diagnostics.length; ++i) {
+            if ((root.diagnostics[i].severity || "error") === "error") {
+                return true
+            }
+        }
+        return false
+    }
+
+    function normalizeDiagnostic(source, issue) {
+        const portIndex = issue && issue.portIndex !== undefined ? issue.portIndex : -1
+        let location = issue && issue.location ? issue.location : ""
+        if (location === "" && portIndex >= 0) {
+            location = "port " + portIndex
+        }
+
+        let message = issue && issue.message ? issue.message : String(issue)
+        if (issue && issue.traceback) {
+            message += "\n\n" + issue.traceback
+        }
+
+        return {
+            source: source,
+            severity: issue && issue.severity ? issue.severity : "error",
+            code: issue && issue.code ? issue.code : "",
+            nodeId: issue && issue.nodeId ? issue.nodeId : "",
+            nodeType: issue && issue.nodeType ? issue.nodeType : "",
+            location: location,
+            message: message
+        }
+    }
+
+    function rebuildDiagnostics() {
+        root.diagnostics = root.schemaDiagnostics.concat(root.runtimeDiagnostics)
+    }
+
+    function refreshSchemaDiagnostics() {
+        const issues = root.nodeRegistry ? root.nodeRegistry.getSchemaIssues() : []
+        const normalized = []
+        for (let i = 0; i < issues.length; ++i) {
+            normalized.push(root.normalizeDiagnostic("Schema", issues[i]))
+        }
+        root.schemaDiagnostics = normalized
+        root.rebuildDiagnostics()
+    }
+
+    function clearRuntimeDiagnostics() {
+        root.runtimeDiagnostics = []
+        root.rebuildDiagnostics()
+    }
+
+    function setRuntimeDiagnostics(source, issues) {
+        const normalized = []
+        for (let i = 0; i < issues.length; ++i) {
+            normalized.push(root.normalizeDiagnostic(source, issues[i]))
+        }
+        root.runtimeDiagnostics = normalized
+        root.rebuildDiagnostics()
+    }
+
+    function appendRuntimeDiagnostic(source, issue) {
+        const normalized = root.normalizeDiagnostic(source, issue)
+        const nextDiagnostics = root.runtimeDiagnostics.slice()
+        nextDiagnostics.push(normalized)
+        root.runtimeDiagnostics = nextDiagnostics
+        root.rebuildDiagnostics()
+    }
+
+    function setExecutionDiagnostic(message) {
+        root.appendRuntimeDiagnostic("Execution", {
+            severity: "error",
+            code: "execution_error",
+            message: message
+        })
+    }
+
+    function openDiagnostics(title) {
+        root.diagnosticsTitle = title || "Diagnostics"
+        diagnosticsDialog.open()
+    }
+
+    function workflowDisplayName(fileUrl) {
+        if (!fileUrl || fileUrl === "") {
+            return "Untitled"
+        }
+        const normalized = decodeURIComponent(String(fileUrl)).replace(/\\/g, "/")
+        return normalized.substring(normalized.lastIndexOf("/") + 1)
+    }
+
+    function workflowDirty() {
+        return root.workflowManager ? root.workflowManager.dirty : false
+    }
+
+    function workflowDisplayTitle() {
+        const name = root.workflowDisplayName(root.workflowManager ? root.workflowManager.currentFileUrl : "")
+        return root.workflowDirty() ? name + " *" : name
+    }
+
+    function refreshSelectedNodeData() {
+        root.selectedNodeData = canvas.selectedNodeId !== "" && root.nodeModel
+                ? root.nodeModel.getNode(canvas.selectedNodeId)
+                : null
+    }
+
+    function resetCanvasForWorkflow(nextNodeId) {
+        canvas.selectedNodeId = ""
+        canvas.selectedNodeX = 0
+        canvas.selectedNodeY = 0
+        root.selectedNodeData = null
+        canvas.nodeIdCounter = Math.max(1, nextNodeId)
+        canvas.scaleFactor = 1.0
+        canvas.contentX = 0
+        canvas.contentY = 0
+        canvas.updateStatus()
+        root.clearRuntimeDiagnostics()
+    }
+
+    function newWorkflow() {
+        if (!root.workflowManager || root.executionRunning) {
+            return
+        }
+        root.workflowManager.newWorkflow()
+        root.resetCanvasForWorkflow(1)
+        statusLabel.text = "New workflow"
+    }
+
+    function saveWorkflowTo(fileUrl) {
+        if (!root.workflowManager || !fileUrl || String(fileUrl) === "") {
+            return false
+        }
+        if (root.workflowManager.saveWorkflow(String(fileUrl))) {
+            statusLabel.text = "Saved: " + root.workflowDisplayName(root.workflowManager.currentFileUrl)
+            return true
+        }
+        statusLabel.text = "Save failed"
+        return false
+    }
+
+    function saveCurrentWorkflow() {
+        if (!root.workflowManager) {
+            return
+        }
+        if (!root.workflowManager.hasCurrentFile()) {
+            saveDialog.open()
+            return
+        }
+        if (root.workflowManager.saveCurrentWorkflow()) {
+            statusLabel.text = "Saved: " + root.workflowDisplayName(root.workflowManager.currentFileUrl)
+        } else {
+            statusLabel.text = "Save failed"
+        }
+    }
+
+    function loadWorkflowFrom(fileUrl) {
+        if (!root.workflowManager || !fileUrl || String(fileUrl) === "") {
+            return
+        }
+        const maxNodeId = root.workflowManager.loadWorkflow(String(fileUrl))
+        if (maxNodeId >= 0) {
+            root.resetCanvasForWorkflow(maxNodeId + 1)
+            statusLabel.text = "Loaded: " + root.workflowDisplayName(root.workflowManager.currentFileUrl)
+        } else {
+            statusLabel.text = "Load failed"
+        }
+    }
+
+    function clearExecutionCache() {
+        if (!root.graphExecutor || root.executionRunning) {
+            return
+        }
+        root.graphExecutor.clearExecutionCache()
+        statusLabel.text = "Execution cache cleared"
+    }
+
+    function restartPythonBackend() {
+        if (!root.graphExecutor || root.executionRunning) {
+            return
+        }
+        root.graphExecutor.restartPythonBackend()
+        statusLabel.text = "Python backend restarted"
+    }
+
+    width: 1280
+    height: 960
+    visible: true
+    title: qsTr("Workflow Editor") + " - " + root.workflowDisplayTitle()
+
+    header: ToolBar {
+        RowLayout {
             anchors.fill: parent
-            // 软件标题 (最左)
+
             Label {
                 text: "Workflow Editor"
-                font.bold: true // 可以加个粗更好看
+                font.bold: true
                 Layout.leftMargin: 12
-                Layout.rightMargin: 16 // 和按钮拉开一点距离
+                Layout.rightMargin: 8
             }
 
-            // 保存与读取按钮
+            Label {
+                text: root.workflowDisplayTitle()
+                color: root.workflowDirty() ? "#ffffff" : "#aaaaaa"
+                font.pixelSize: 11
+                Layout.rightMargin: 12
+            }
+
             Button {
-                text: "Save"
+                text: "New"
+                enabled: !root.executionRunning
+                onClicked: root.newWorkflow()
+            }
+
+            Button {
+                text: root.workflowDirty() ? "Save *" : "Save"
+                enabled: !root.executionRunning
+                font.bold: root.workflowDirty()
+                onClicked: root.saveCurrentWorkflow()
+            }
+
+            Button {
+                text: "Save As"
+                enabled: !root.executionRunning
                 onClicked: saveDialog.open()
             }
+
             Button {
                 text: "Load"
+                enabled: !root.executionRunning
                 onClicked: loadDialog.open()
             }
 
             Button {
-                text: "▶ Run"
-                // 蓝底白字样式
-                palette.button: "#4a9eff"
+                text: root.executionRunning ? "Cancel" : "Run"
+                palette.button: root.executionRunning ? "#8b3a3a" : "#4a9eff"
                 palette.buttonText: "#ffffff"
                 font.bold: true
-                onClicked: CppGraphExecutor.executeGraph()
+                onClicked: {
+                    if (root.executionRunning) {
+                        root.graphExecutor.cancelExecution()
+                    } else {
+                        root.graphExecutor.executeGraph()
+                    }
+                }
             }
 
-            // 隐形的弹簧（占满剩下的中间空间）
+            Button {
+                text: "Clear Cache"
+                enabled: !root.executionRunning
+                onClicked: root.clearExecutionCache()
+            }
+
+            Button {
+                text: "Restart Backend"
+                enabled: !root.executionRunning
+                onClicked: root.restartPythonBackend()
+            }
+
+            Button {
+                text: root.diagnosticCount > 0 ? "Diagnostics (" + root.diagnosticCount + ")" : "Diagnostics"
+                enabled: root.diagnosticCount > 0
+                palette.button: root.diagnosticsHaveErrors ? "#7a3030" : "#3e3e3e"
+                palette.buttonText: "#ffffff"
+                onClicked: root.openDiagnostics("Diagnostics")
+            }
+
             Item {
-                // id: name
                 Layout.fillWidth: true
             }
 
-            // 缩放比例说明（被弹簧挤到最右侧）
-            Label{
-                id: zoomLabel
+            Label {
                 text: Math.round(canvas.scaleFactor * 100) + "%"
                 Layout.rightMargin: 12
             }
         }
     }
 
-    // CameraControls{
-    //     anchors.centerIn: parent            // 有效
-    // }
-
-    // ── 主体三栏布局 ──
-    SplitView{
+    SplitView {
         anchors.fill: parent
 
-        // 左侧面板：节点库
-        Rectangle{
+        Rectangle {
             SplitView.preferredWidth: 240
             SplitView.minimumWidth: 180
             color: "#252526"
@@ -75,355 +310,389 @@ ApplicationWindow {
             ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 8
+                spacing: 8
 
                 Label {
-                    text: "Node Library"
+                    text: "Workspace"
                     color: "#cccccc"
                     font.bold: true
                 }
 
-                // 占位：后续放 ListView/TreeView
-                Rectangle {
+                ListView {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    color: "#2d2d2d"
-                    border.color: "#3e3e3e"
+                    model: ["Assets", "Workflows", "Queue", "History"]
+                    clip: true
 
-                    Label {
-                        anchors.centerIn: parent
-                        text: "Nodes..."
-                        color: "#666666"
+                    delegate: Rectangle {
+                        id: workspaceRow
+
+                        required property string modelData
+
+                        width: ListView.view ? ListView.view.width : 0
+                        height: 32
+                        radius: 4
+                        color: workspaceMouse.containsMouse ? "#333333" : "transparent"
+
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.leftMargin: 8
+                            text: workspaceRow.modelData
+                            color: "#aaaaaa"
+                        }
+
+                        MouseArea {
+                            id: workspaceMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                        }
                     }
                 }
             }
         }
 
-        // 中央画布：核心战场
-        Item{
+        Item {
             id: canvas
+
             SplitView.fillWidth: true
 
-            // ── 画布状态属性 ──
             property real scaleFactor: 1.0
-
-            property real contentX: 0         // 视口左上角对应的 Scene 坐标
+            property real contentX: 0
             property real contentY: 0
-
             property string selectedNodeId: ""
-
             property real selectedNodeX: 0
             property real selectedNodeY: 0
-
-            // 专门用来强制刷新右侧属性面板的“脏标记”
-            property int forcePropertyRefresh: 0
-
-            // ── 连线系统状态变量 ──
-            property var nodeUIItems: ({})      // 存储所有存在的 Node UI 实例
-            property var hoveredPort: null      // 当前鼠标悬浮的端口信息
-            property alias sceneItem: sceneContent // 暴露场景给 Port 映射坐标
-
+            property int nodeIdCounter: 4
+            property var nodeUIItems: ({})
+            property var hoveredPort: null
             property bool isConnecting: false
             property var connectStartPort: null
             property point connectStartPos: Qt.point(0, 0)
             property point connectCurrentPos: Qt.point(0, 0)
+            property var nodeTypes: root.nodeRegistry ? root.nodeRegistry.getNodeTypes() : []
+            property alias sceneItem: sceneContent
 
-            // 连线控制方法
+            onSelectedNodeIdChanged: root.refreshSelectedNodeData()
+
             function startConnection(portData, pos) {
-                connectStartPort = portData
-                connectStartPos = pos
-                connectCurrentPos = pos
-                isConnecting = true
+                canvas.connectStartPort = portData
+                canvas.connectStartPos = pos
+                canvas.connectCurrentPos = pos
+                canvas.isConnecting = true
             }
 
             function updateConnection(pos) {
-                // 【修复报错】：如果当前没有在连线状态，直接拦截悬浮触发的移动事件
-                if (!isConnecting || !connectStartPort) return
+                if (!canvas.isConnecting || !canvas.connectStartPort) {
+                    return
+                }
 
-                connectCurrentPos = pos
+                canvas.connectCurrentPos = pos
+                let closestPort = null
+                let minDist = 25
 
-                // 【核心修复】：动态寻找附近的端口，实现磁吸（解决事件遮挡问题）
-                var closestPort = null
-                var minDist = 25 // 磁吸吸附半径（像素）
+                for (let nodeId in canvas.nodeUIItems) {
+                    if (canvas.connectStartPort && nodeId === canvas.connectStartPort.nodeId) {
+                        continue
+                    }
 
-                for (var nId in nodeUIItems) {
-                    // 不能连自己出发的节点（或者你可以去掉这个限制）
-                    if (connectStartPort && nId === connectStartPort.nodeId) continue
+                    const nodeItem = canvas.nodeUIItems[nodeId]
+                    if (!nodeItem) {
+                        continue
+                    }
 
-                    var nodeItem = nodeUIItems[nId]
-                    if (!nodeItem) continue
-
-                    // 检查输入端口
-                    for (var i = 0; i < nodeItem.inputs.length; i++) {
-                        // 【新增类型校验】：获取目标端口的类型
-                        var targetTypeIn = nodeItem.inputs[i].type || "ANY"
-                        // 只有类型完全相同，或者是 ANY（通用）类型时，才允许吸附！
-                        if (targetTypeIn !== connectStartPort.portType && targetTypeIn !== "ANY" && connectStartPort.portType !== "ANY") {
+                    for (let i = 0; i < nodeItem.inputs.length; ++i) {
+                        const targetType = nodeItem.inputs[i].type || "ANY"
+                        if (!canvas.canConnectTypes(canvas.connectStartPort.portType, targetType)) {
                             continue
                         }
 
-                        var inPos = nodeItem.getPortScenePos(true, i)
-                        var distIn = Math.sqrt(Math.pow(inPos.x - pos.x, 2) + Math.pow(inPos.y - pos.y, 2))
+                        const posIn = nodeItem.getPortScenePos(true, i)
+                        const distIn = Math.hypot(posIn.x - pos.x, posIn.y - pos.y)
                         if (distIn < minDist) {
-                            closestPort = { nodeId: nId, isInput: true, portIndex: i }
-                            minDist = distIn // 找最近的
+                            closestPort = { nodeId: nodeId, isInput: true, portIndex: i }
+                            minDist = distIn
                         }
                     }
 
-                    // 检查输出端口
-                    for (var j = 0; j < nodeItem.outputs.length; j++) {
-                        // 【新增类型校验】
-                        var targetTypeOut = nodeItem.outputs[j].type || "ANY"
-                        if (targetTypeOut !== connectStartPort.portType && targetTypeOut !== "ANY" && connectStartPort.portType !== "ANY") {
+                    for (let j = 0; j < nodeItem.outputs.length; ++j) {
+                        const targetType = nodeItem.outputs[j].type || "ANY"
+                        if (!canvas.canConnectTypes(canvas.connectStartPort.portType, targetType)) {
                             continue
                         }
 
-                        var outPos = nodeItem.getPortScenePos(false, j)
-                        var distOut = Math.sqrt(Math.pow(outPos.x - pos.x, 2) + Math.pow(outPos.y - pos.y, 2))
+                        const posOut = nodeItem.getPortScenePos(false, j)
+                        const distOut = Math.hypot(posOut.x - pos.x, posOut.y - pos.y)
                         if (distOut < minDist) {
-                            closestPort = { nodeId: nId, isInput: false, portIndex: j }
+                            closestPort = { nodeId: nodeId, isInput: false, portIndex: j }
                             minDist = distOut
                         }
                     }
                 }
 
-                hoveredPort = closestPort // 全局状态更新为被吸附的端口
+                canvas.hoveredPort = closestPort
             }
 
             function finishConnection() {
-                isConnecting = false
+                canvas.isConnecting = false
 
-                // 如果松开时被磁吸到了一个合法端口
-                if (hoveredPort && connectStartPort && hoveredPort.nodeId !== connectStartPort.nodeId) {
-                    // 必须是一进一出
-                    if (hoveredPort.isInput !== connectStartPort.isInput) {
-                        var fromPort = connectStartPort.isInput ? hoveredPort : connectStartPort
-                        var toPort = connectStartPort.isInput ? connectStartPort : hoveredPort
-
-                        // 发送给 C++ Model 建立真实数据连接
-                        CppConnectionModel.addConnection(fromPort.nodeId, fromPort.portIndex, toPort.nodeId, toPort.portIndex)
-                    }
+                if (canvas.hoveredPort
+                        && canvas.connectStartPort
+                        && canvas.hoveredPort.nodeId !== canvas.connectStartPort.nodeId
+                        && canvas.hoveredPort.isInput !== canvas.connectStartPort.isInput) {
+                    const fromPort = canvas.connectStartPort.isInput ? canvas.hoveredPort : canvas.connectStartPort
+                    const toPort = canvas.connectStartPort.isInput ? canvas.connectStartPort : canvas.hoveredPort
+                    root.connectionModel.addConnection(fromPort.nodeId, fromPort.portIndex, toPort.nodeId, toPort.portIndex)
                 }
 
-                connectStartPort = null
-                hoveredPort = null
+                canvas.connectStartPort = null
+                canvas.hoveredPort = null
             }
 
+            function canConnectTypes(sourceType, targetType) {
+                if (root.dataTypeRegistry) {
+                    return root.dataTypeRegistry.canConnect(sourceType, targetType)
+                }
+                return sourceType === targetType || sourceType === "ANY" || targetType === "ANY"
+            }
 
-            property int nodeIdCounter: 4   // 已有 3 个测试节点，从 4 开始
-
-            // 【架构升级】：不再硬编码，直接从 C++ 动态获取
-            property var nodeTypes: CppConfigManager.getNodeTypes()
-
-            // 【新增】：提供给连线系统获取颜色的全局方法
             function getPortColor(portType) {
-                switch(portType) {
-                    case "IMAGE": return "#ff6b6b"
-                    case "LATENT": return "#a78bfa"
-                    case "CONDITIONING": return "#fbbf24"
-                    case "MODEL": return "#34d399"
-                    case "CLIP": return "#60a5fa"
-                    case "VAE": return "#f472b6"
-                    case "MASK": return "#9ca3af"
-                    case "NUMBER": return "#e5e7eb"
-                    case "STRING": return "#d1d5db"
-                    default: return "#ffffff"
+                if (root.dataTypeRegistry) {
+                    return root.dataTypeRegistry.colorForType(portType)
+                }
+                switch (portType) {
+                case "IMAGE": return "#ff6b6b"
+                case "LATENT": return "#a78bfa"
+                case "CONDITIONING": return "#fbbf24"
+                case "MODEL": return "#34d399"
+                case "CLIP": return "#60a5fa"
+                case "VAE": return "#f472b6"
+                case "MASK": return "#9ca3af"
+                case "NUMBER": return "#e5e7eb"
+                case "STRING": return "#d1d5db"
+                default: return "#ffffff"
                 }
             }
 
-
-            // 坐标转换函数：View → Scene
-            // 1. viewToScene 修正
             function viewToScene(vx, vy) {
-                return Qt.point(
-                    vx / scaleFactor + contentX,   // 原来是 (vx + contentX) / scaleFactor
-                    vy / scaleFactor + contentY
-                )
+                return Qt.point(vx / canvas.scaleFactor + canvas.contentX,
+                                vy / canvas.scaleFactor + canvas.contentY)
             }
 
-            // 2. sceneToView 修正
             function sceneToView(sx, sy) {
-                return Qt.point(
-                    (sx - contentX) * scaleFactor, // 原来是 sx * scaleFactor - contentX
-                    (sy - contentY) * scaleFactor
-                )
+                return Qt.point((sx - canvas.contentX) * canvas.scaleFactor,
+                                (sy - canvas.contentY) * canvas.scaleFactor)
             }
 
-            // 3. zoomAt 修正
             function zoomAt(viewX, viewY, newScale) {
-                var scenePosBefore = viewToScene(viewX, viewY)
-                scaleFactor = Math.max(0.1, Math.min(5.0, newScale))
-                contentX = scenePosBefore.x - viewX / scaleFactor   // 原来是 scenePosBefore.x * scaleFactor - viewX
-                contentY = scenePosBefore.y - viewY / scaleFactor
-                updateStatus()
+                const scenePosBefore = canvas.viewToScene(viewX, viewY)
+                canvas.scaleFactor = Math.max(0.1, Math.min(5.0, newScale))
+                canvas.contentX = scenePosBefore.x - viewX / canvas.scaleFactor
+                canvas.contentY = scenePosBefore.y - viewY / canvas.scaleFactor
+                canvas.updateStatus()
             }
 
-            function updateStatus(){
-                statusLabel.text = "Scale:" + Math.round(scaleFactor * 100) + "% |" +
-                        "Offset: (" + Math.round(contentX) + ", " + Math.round(contentY) + ")"
+            function updateStatus() {
+                statusLabel.text = "Scale: " + Math.round(canvas.scaleFactor * 100) + "% | Offset: ("
+                        + Math.round(canvas.contentX) + ", " + Math.round(canvas.contentY) + ")"
             }
 
-            // ── ComfyUI 风格的原生级联菜单 ──
-            Menu {
-                id: canvasContextMenu
-                width: 160
-                background: Rectangle { color: "#2d2d2d"; border.color: "#404040"; radius: 4 }
-
-                property point clickScenePos: Qt.point(0, 0)
-
-                // 第一层：“添加节点”主项（自带向右展开箭头）
-                Menu {
-                    id: addNodeSubMenu
-                    title: "添加节点 (Add Node)"
-                    width: 160
-                    background: Rectangle { color: "#2d2d2d"; border.color: "#404040"; radius: 4 }
-                }
-            }
-
-            // 利用 JS 极速动态构建菜单层级树
-            Component.onCompleted: {
-                updateStatus()
-
-                // 遍历 nodeTypes 数组组装层级
-                for (var i = 0; i < nodeTypes.length; i++) {
-                    let catData = nodeTypes[i]
-
-                    // 1. 实例化分类子菜单
-                    var catMenu = categoryMenuComponent.createObject(addNodeSubMenu, {
-                        "categoryName": catData.category
-                    })
-
-                    // 2. 遍历该分类下的具体节点类型
-                    for (var j = 0; j < catData.types.length; j++) {
-                        let tDef = catData.types[j]
-
-                        // 3. 实例化具体节点项
-                        // 【终极修复】：将初始挂载点从 catMenu 改为百分百在场景中的 canvas，彻底规避悬空警告！
-                        var item = nodeItemComponent.createObject(canvas, {
-                            "typeDef": tDef
-                        })
-
-                        // 4. 移交给 Menu 内部容器接管（Qt 内部会自动将其从 canvas 移入菜单图层）
-                        catMenu.addItem(item)
-                    }
-
-                    // 5. 将构建好的分类菜单插入到“添加节点”主菜单下
-                    addNodeSubMenu.insertMenu(i, catMenu)
-                }
-            }
-
-
-            // 右键菜单
-            // NodeMenu {
-            //     id: nodeMenu
-            //     parent: canvas   // 挂载到 canvas 上
-            // }
-
-            // Connections {
-            //     target: nodeMenu
-            //     function onNodeTypeSelected(typeDef, scenePos) {
-            //         canvas.createNode(typeDef, scenePos)
-            //     }
-            // }
-
-            // NodeMenu {
-            //     id: nodeMenu
-            //     parent: canvas
-            //     onNodeSelected: function(typeDef, scenePos) {
-            //         canvas.createNode(typeDef, scenePos)
-            //     }
-            // }
-
-            NodeMenu {
-                id: nodeMenu
-                parent: canvas
-
-                onNodeSelected: (typeDef, scenePos) => {
-                    console.log("Signal received:", typeDef ? typeDef.id : "null", scenePos)
-                    canvas.createNode(typeDef, scenePos)
-                }
-            }
-
-            // 【修改】纯粹的数据写入
             function createNode(typeDef, scenePos) {
-                var newNodeId = "node_" + canvas.nodeIdCounter++
-
-                var newNodeData = {
-                    nodeId: newNodeId,
-                    nodeType: typeDef.id,
-                    title: typeDef.title,
-                    x: scenePos.x,
-                    y: scenePos.y,
-                    inputs: typeDef.inputs || [],
-                    outputs: typeDef.outputs || [],
-                    params: typeDef.params || [],
-                    selected: false
+                if (!typeDef || !typeDef.id) {
+                    return
                 }
 
-                // 写入 C++ 后端
-                CppNodeModel.addNode(newNodeData)
-
-                // 统一更新状态
+                const newNodeId = "node_" + canvas.nodeIdCounter++
+                root.nodeModel.addNodeFromDefinition(newNodeId, typeDef.id, scenePos.x, scenePos.y)
                 canvas.selectedNodeId = newNodeId
                 canvas.selectedNodeX = scenePos.x
                 canvas.selectedNodeY = scenePos.y
             }
 
+            Component.onCompleted: canvas.updateStatus()
 
-            // ── 1. 网格背景层 ──
+            Menu {
+                id: canvasContextMenu
+                parent: canvas
+
+                property point clickScenePos: Qt.point(0, 0)
+                property int menuWidth: 180
+
+                width: canvasContextMenu.menuWidth
+
+                function groupsForCategory(categoryData) {
+                    if (categoryData && categoryData.groups && categoryData.groups.length > 0) {
+                        return categoryData.groups
+                    }
+                    return []
+                }
+
+                function flatTypesForCategory(categoryData) {
+                    if (canvasContextMenu.groupsForCategory(categoryData).length > 0) {
+                        return []
+                    }
+                    return categoryData && categoryData.types ? categoryData.types : []
+                }
+
+                background: Rectangle {
+                    color: "#2d2d2d"
+                    border.color: "#404040"
+                    radius: 4
+                }
+
+                Component {
+                    id: nodeMenuItemComponent
+
+                    MenuItem {
+                        id: nodeMenuItem
+
+                        required property var modelData
+
+                        text: nodeMenuItem.modelData.title || nodeMenuItem.modelData.id || "Node"
+                        width: canvasContextMenu.menuWidth
+                        implicitWidth: canvasContextMenu.menuWidth
+                        implicitHeight: 28
+
+                        contentItem: Text {
+                            text: nodeMenuItem.text
+                            color: nodeMenuItem.hovered ? "#ffffff" : "#cccccc"
+                            font.pixelSize: 12
+                            verticalAlignment: Text.AlignVCenter
+                            leftPadding: 10
+                            rightPadding: 10
+                            elide: Text.ElideRight
+                        }
+
+                        background: Rectangle {
+                            color: nodeMenuItem.hovered ? "#3e3e3e" : "transparent"
+                            radius: 2
+                        }
+
+                        onTriggered: {
+                            canvas.createNode(nodeMenuItem.modelData, canvasContextMenu.clickScenePos)
+                        }
+                    }
+                }
+
+                Menu {
+                    id: addNodeMenu
+                    title: "Add Node"
+                    width: canvasContextMenu.menuWidth
+
+                    background: Rectangle {
+                        color: "#2d2d2d"
+                        border.color: "#404040"
+                        radius: 4
+                    }
+
+                    Instantiator {
+                        model: canvas.nodeTypes
+
+                        delegate: Menu {
+                            id: categoryMenu
+
+                            required property var modelData
+
+                            title: categoryMenu.modelData.category || "Other"
+                            width: canvasContextMenu.menuWidth
+
+                            background: Rectangle {
+                                color: "#2d2d2d"
+                                border.color: "#404040"
+                                radius: 4
+                            }
+
+                            Instantiator {
+                                model: canvasContextMenu.groupsForCategory(categoryMenu.modelData)
+
+                                delegate: Menu {
+                                    id: groupMenu
+
+                                    required property var modelData
+
+                                    title: groupMenu.modelData.group || "Other"
+                                    width: canvasContextMenu.menuWidth
+
+                                    background: Rectangle {
+                                        color: "#2d2d2d"
+                                        border.color: "#404040"
+                                        radius: 4
+                                    }
+
+                                    Instantiator {
+                                        model: groupMenu.modelData.types || []
+                                        delegate: nodeMenuItemComponent
+
+                                        onObjectAdded: function(index, object) {
+                                            groupMenu.insertItem(index, object)
+                                        }
+
+                                        onObjectRemoved: function(index, object) {
+                                            groupMenu.removeItem(object)
+                                        }
+                                    }
+                                }
+
+                                onObjectAdded: function(index, object) {
+                                    categoryMenu.insertMenu(index, object)
+                                }
+
+                                onObjectRemoved: function(index, object) {
+                                    categoryMenu.removeMenu(object)
+                                }
+                            }
+
+                            Instantiator {
+                                model: canvasContextMenu.flatTypesForCategory(categoryMenu.modelData)
+                                delegate: nodeMenuItemComponent
+
+                                onObjectAdded: function(index, object) {
+                                    categoryMenu.insertItem(index, object)
+                                }
+
+                                onObjectRemoved: function(index, object) {
+                                    categoryMenu.removeItem(object)
+                                }
+                            }
+                        }
+
+                        onObjectAdded: function(index, object) {
+                            addNodeMenu.insertMenu(index, object)
+                        }
+
+                        onObjectRemoved: function(index, object) {
+                            addNodeMenu.removeMenu(object)
+                        }
+                    }
+                }
+            }
+
             Canvas {
                 id: gridCanvas
                 anchors.fill: parent
+                z: 0
 
-                // z: 0
-
-                // 视觉上网格间距固定为 20 像素，线条20，点的话是20-60
                 property real visualGridSize: 40
 
-                // visible: false
-
                 onPaint: {
-                    var ctx = getContext("2d")
+                    const ctx = getContext("2d")
                     ctx.clearRect(0, 0, width, height)
-                    ctx.strokeStyle = "#3e3e3e"
-                    ctx.lineWidth = 1
+                    ctx.fillStyle = "#3e3e3e"
 
-                    // Scene 坐标下的网格间距
-                    var sceneGridSize = visualGridSize / canvas.scaleFactor
+                    const sceneGridSize = gridCanvas.visualGridSize / canvas.scaleFactor
+                    const topLeft = canvas.viewToScene(0, 0)
+                    const bottomRight = canvas.viewToScene(width, height)
+                    const startX = Math.floor(topLeft.x / sceneGridSize) * sceneGridSize
+                    const startY = Math.floor(topLeft.y / sceneGridSize) * sceneGridSize
+                    const endX = Math.ceil(bottomRight.x / sceneGridSize) * sceneGridSize
+                    const endY = Math.ceil(bottomRight.y / sceneGridSize) * sceneGridSize
 
-                    var topLeft = canvas.viewToScene(0, 0)
-                    var bottomRight = canvas.viewToScene(width, height)
-
-                    var startX = Math.floor(topLeft.x / sceneGridSize) * sceneGridSize
-                    var startY = Math.floor(topLeft.y / sceneGridSize) * sceneGridSize
-                    var endX = Math.ceil(bottomRight.x / sceneGridSize) * sceneGridSize
-                    var endY = Math.ceil(bottomRight.y / sceneGridSize) * sceneGridSize
-
-                    // ctx.beginPath()
-
-                    // // 竖线
-                    // for (var x = startX; x <= endX; x += sceneGridSize) {
-                    //     var vx = canvas.sceneToView(x, 0).x
-                    //     ctx.moveTo(vx, 0)
-                    //     ctx.lineTo(vx, height)
-                    // }
-
-                    // // 横线
-                    // for (var y = startY; y <= endY; y += sceneGridSize) {
-                    //     var vy = canvas.sceneToView(0, y).y
-                    //     ctx.moveTo(0, vy)
-                    //     ctx.lineTo(width, vy)
-                    // }
-
-                    // ctx.stroke()            // 画线才要
-
-                    // 绘制网格点
-                    for(var x=startX; x<endX; x+=sceneGridSize){
-                        for(var y=startY; y<endY; y+=sceneGridSize){
-                            var viewPos = canvas.sceneToView(x, y)
+                    for (let x = startX; x < endX; x += sceneGridSize) {
+                        for (let y = startY; y < endY; y += sceneGridSize) {
+                            const viewPos = canvas.sceneToView(x, y)
                             ctx.fillRect(viewPos.x, viewPos.y, 1, 1)
                         }
                     }
-
                 }
 
                 Connections {
@@ -434,138 +703,118 @@ ApplicationWindow {
                 }
             }
 
-            // ── 3. 全局交互捕获层（z 最高，覆盖所有内容）──
             MouseArea {
-                id: globalMouseArea
+                id: backgroundMouseArea
                 anchors.fill: parent
-
-                // z: 2
-
+                z: 0.5
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
+                hoverEnabled: true
 
-                // 让事件能穿透到下层（当不处理时）
-                propagateComposedEvents: true
-
-                // ── 平移画布（中键或空格+左键，这里先用左键空白处）──
                 property bool isPanning: false
                 property real panStartX: 0
                 property real panStartY: 0
                 property real panContentStartX: 0
                 property real panContentStartY: 0
 
-                // 新增：判断是否在节点上点击
-                property bool clickedOnNode: false
-
-                onPressed: (mouse) => {
+                onPressed: function(mouse) {
                     if (mouse.button === Qt.LeftButton) {
-                        // 【优化】：能进到这里，说明事件没有被 Node 拦截，绝对是点在了空白处！
-                        // 直接启动平移，不需要任何遍历计算！
                         isPanning = true
                         panStartX = mouse.x
                         panStartY = mouse.y
                         panContentStartX = canvas.contentX
                         panContentStartY = canvas.contentY
-
-                        canvas.selectedNodeId = "" // 取消选中节点
+                        canvas.selectedNodeId = ""
                         mouse.accepted = true
-
                     } else if (mouse.button === Qt.RightButton) {
-                        // var scenePos = canvas.viewToScene(mouse.x, mouse.y)
-                        // nodeMenu.popupAt(mouse.x, mouse.y, scenePos, canvas.nodeTypes)
-                        // mouse.accepted = true
-                        // 【修改】：计算好生成坐标，并弹出原生的层级级联菜单
                         canvasContextMenu.clickScenePos = canvas.viewToScene(mouse.x, mouse.y)
-                        canvasContextMenu.popup()
+                        canvasContextMenu.popup(mouse.x, mouse.y)
                         mouse.accepted = true
                     }
                 }
 
-                // 4. 平移逻辑修正（onPositionChanged 里）
-                onPositionChanged: (mouse) => {
-                   if (isPanning) {
-                        var dx = mouse.x - panStartX
-                        var dy = mouse.y - panStartY
-                        canvas.contentX = panContentStartX - dx / canvas.scaleFactor   // 加上 / scaleFactor
-                        canvas.contentY = panContentStartY - dy / canvas.scaleFactor
-                        canvas.updateStatus()
-                        mouse.accepted = true
-                    } else {
-                       　mouse.accepted = false
+                onPositionChanged: function(mouse) {
+                    if (!isPanning) {
+                        return
                     }
+
+                    const dx = mouse.x - panStartX
+                    const dy = mouse.y - panStartY
+                    canvas.contentX = panContentStartX - dx / canvas.scaleFactor
+                    canvas.contentY = panContentStartY - dy / canvas.scaleFactor
+                    canvas.updateStatus()
+                    mouse.accepted = true
                 }
 
-                onReleased: (mouse) => {
+                onReleased: function(mouse) {
                     if (mouse.button === Qt.LeftButton) {
                         isPanning = false
-                        mouse.accepted = false
+                        mouse.accepted = true
                     }
                 }
-                // ── 滚轮缩放 ──
-                onWheel: (wheel) => {
-                    var zoomFactor = 1.1
+
+                onWheel: function(wheel) {
+                    let zoomFactor = 1.1
                     if (wheel.angleDelta.y < 0) {
                         zoomFactor = 1.0 / zoomFactor
                     }
                     canvas.zoomAt(wheel.x, wheel.y, canvas.scaleFactor * zoomFactor)
                     wheel.accepted = true
-                    // gridCanvas.requestPaint()
                 }
             }
 
-            // ── 2. 场景内容层 (z: 1) ──
             Item {
                 id: sceneContent
+                z: 1
                 x: -canvas.contentX * canvas.scaleFactor
                 y: -canvas.contentY * canvas.scaleFactor
                 scale: canvas.scaleFactor
                 transformOrigin: Item.TopLeft
+                width: Math.max(canvas.width / canvas.scaleFactor, childrenRect.width + 10000)
+                height: Math.max(canvas.height / canvas.scaleFactor, childrenRect.height + 10000)
 
-                // 允许内容无限大
-                width: childrenRect.width + 10000
-                height: childrenRect.height + 10000
-
-                // 【新增】：1. 正在拖拽的虚拟连线
                 ConnectionCurve {
                     visible: canvas.isConnecting
                     startPos: canvas.connectStartPos
                     endPos: canvas.connectCurrentPos
                     isActive: true
-                    // 【修改】：跟随拖出端口的颜色
                     lineColor: canvas.connectStartPort ? canvas.getPortColor(canvas.connectStartPort.portType) : "#ffffff"
                 }
 
-                // 【新增】：2. 已建立的真实连线列表
                 Repeater {
-                    model: CppConnectionModel
+                    model: root.connectionModel
+
                     delegate: ConnectionCurve {
-                        property var fromNode: canvas.nodeUIItems[model.fromNodeId]
-                        property var toNode: canvas.nodeUIItems[model.toNodeId]
+                        id: connectionDelegate
 
-                        // 【新增】：判断关联的节点是否被选中
-                        property bool isNodeSelected: canvas.selectedNodeId === model.fromNodeId || canvas.selectedNodeId === model.toNodeId
+                        required property string fromNodeId
+                        required property int fromPortIndex
+                        required property string toNodeId
+                        required property int toPortIndex
 
-                        // 【新增】：获取源端口的类型
-                        property string portType: fromNode && fromNode.outputs[model.fromPortIndex] ? (fromNode.outputs[model.fromPortIndex].type || "ANY") : "ANY"
+                        property var fromNode: canvas.nodeUIItems[connectionDelegate.fromNodeId]
+                        property var toNode: canvas.nodeUIItems[connectionDelegate.toNodeId]
+                        property bool nodeSelected: canvas.selectedNodeId === connectionDelegate.fromNodeId
+                                                    || canvas.selectedNodeId === connectionDelegate.toNodeId
+                        property string portType: connectionDelegate.fromNode
+                                                  && connectionDelegate.fromNode.outputs[connectionDelegate.fromPortIndex]
+                                                  ? (connectionDelegate.fromNode.outputs[connectionDelegate.fromPortIndex].type || "ANY")
+                                                  : "ANY"
 
-                        // 【修改】：选中时亮白色，否则跟随端口颜色
-                        lineColor: isNodeSelected ? "#ffffff" : canvas.getPortColor(portType)
+                        lineColor: connectionDelegate.nodeSelected ? "#ffffff" : canvas.getPortColor(connectionDelegate.portType)
+                        isActive: connectionDelegate.nodeSelected
 
-                        // 连线的粗细也可以在选中时稍微加粗一点
-                        isActive: isNodeSelected
-
-                        // 动态坐标绑定魔法：故意读取 fromNode.x/y，让节点的任何移动都能瞬间触发连线重绘！
                         startPos: {
-                            if (fromNode) {
-                                var _trigger = fromNode.x + fromNode.y
-                                return fromNode.getPortScenePos(false, model.fromPortIndex)
+                            if (connectionDelegate.fromNode) {
+                                const trigger = connectionDelegate.fromNode.x + connectionDelegate.fromNode.y
+                                return connectionDelegate.fromNode.getPortScenePos(false, connectionDelegate.fromPortIndex)
                             }
                             return Qt.point(0, 0)
                         }
 
                         endPos: {
-                            if (toNode) {
-                                var _trigger = toNode.x + toNode.y
-                                return toNode.getPortScenePos(true, model.toPortIndex)
+                            if (connectionDelegate.toNode) {
+                                const trigger = connectionDelegate.toNode.x + connectionDelegate.toNode.y
+                                return connectionDelegate.toNode.getPortScenePos(true, connectionDelegate.toPortIndex)
                             }
                             return Qt.point(0, 0)
                         }
@@ -573,32 +822,40 @@ ApplicationWindow {
                 }
 
                 Repeater {
-                    // 【修改】：直接绑定 C++ 注入的对象
-                    model: CppNodeModel
+                    model: root.nodeModel
 
                     delegate: Node {
-                        nodeId: model.nodeId
-                        nodeType: model.nodeType
-                        title: model.title
-                        x: model.x
-                        y: model.y
-                        inputs: model.inputs
-                        outputs: model.outputs
-                        params: model.params
+                        id: nodeDelegate
 
-                        selected: canvas.selectedNodeId === model.nodeId
+                        required property var model
 
-                        onNodeClicked: (id) => {
+                        nodeId: nodeDelegate.model.nodeId
+                        nodeType: nodeDelegate.model.nodeType
+                        title: nodeDelegate.model.title
+                        x: nodeDelegate.model.x
+                        y: nodeDelegate.model.y
+                        inputs: nodeDelegate.model.inputs
+                        outputs: nodeDelegate.model.outputs
+                        params: nodeDelegate.model.params
+                        runtime: nodeDelegate.model.runtime
+                        executionState: nodeDelegate.model.executionState
+                        executionMessage: nodeDelegate.model.executionMessage
+                        canvasContext: canvas
+                        dataTypeRegistry: root.dataTypeRegistry
+                        nodeModel: root.nodeModel
+                        connectionModel: root.connectionModel
+                        graphExecutor: root.graphExecutor
+                        selected: canvas.selectedNodeId === nodeDelegate.model.nodeId
+
+                        onNodeClicked: function(id) {
                             canvas.selectedNodeId = id
-                            canvas.selectedNodeX = x
-                            canvas.selectedNodeY = y
+                            canvas.selectedNodeX = nodeDelegate.x
+                            canvas.selectedNodeY = nodeDelegate.y
                         }
 
-                        onNodeDragged: (newX, newY) => {
-                            // 【修改】：一句话调用 C++ 接口，抛弃 JS for 循环
-                            CppNodeModel.moveNode(nodeId, newX, newY)
-
-                            if (canvas.selectedNodeId === nodeId) {
+                        onNodeDragged: function(newX, newY) {
+                            root.nodeModel.moveNode(nodeDelegate.nodeId, newX, newY)
+                            if (canvas.selectedNodeId === nodeDelegate.nodeId) {
                                 canvas.selectedNodeX = newX
                                 canvas.selectedNodeY = newY
                             }
@@ -606,53 +863,8 @@ ApplicationWindow {
                     }
                 }
             }
-
-            // --- 菜单模板组件 ---
-
-            // 分类菜单模板（带箭头的子菜单）
-            Component {
-                id: categoryMenuComponent
-                Menu {
-                    property string categoryName: ""
-                    title: categoryName
-                    width: 180
-                    background: Rectangle { color: "#2d2d2d"; border.color: "#404040"; radius: 4 }
-                }
-            }
-
-            // 具体节点项模板
-            Component {
-                id: nodeItemComponent
-                MenuItem {
-                    property var typeDef: null
-                    text: typeDef ? typeDef.title : ""
-                    implicitHeight: 28
-
-                    contentItem: Text {
-                        text: parent.text
-                        color: parent.hovered ? "#ffffff" : "#cccccc"
-                        font.pixelSize: 12
-                        verticalAlignment: Text.AlignVCenter
-                        leftPadding: 10
-                    }
-
-                    background: Rectangle {
-                        color: parent.hovered ? "#4a9eff" : "transparent"
-                        radius: 2
-                        anchors.fill: parent
-                        anchors.margins: 2
-                    }
-
-                    onTriggered: {
-                        canvas.createNode(typeDef, canvasContextMenu.clickScenePos)
-                    }
-                }
-            }
-
         }
 
-
-        // 右侧面板替换为动态属性面板
         Rectangle {
             SplitView.preferredWidth: 280
             SplitView.minimumWidth: 200
@@ -669,21 +881,18 @@ ApplicationWindow {
                     font.bold: true
                 }
 
-                // 动态内容
                 Loader {
                     id: propertyLoader
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-
                     sourceComponent: canvas.selectedNodeId === "" ? emptyPanelComponent : nodePropertyPanelComponent
-
                 }
             }
         }
 
-        // 空面板组件
         Component {
             id: emptyPanelComponent
+
             Rectangle {
                 color: "#2d2d2d"
                 border.color: "#3e3e3e"
@@ -696,17 +905,13 @@ ApplicationWindow {
             }
         }
 
-        // 节点属性面板组件
         Component {
             id: nodePropertyPanelComponent
+
             Rectangle {
-                // 【修改】从数据池中获取当前选中的数据，而不是拿 UI 节点
-                // 【修改】增加 CppNodeModel 的判空安全锁，防止组件销毁或应用退出时报错
-                // 【关键修复 3】：在判断条件里强行加入 canvas.forcePropertyRefresh >= 0
-                // QML的魔法机制：只要这个语句里包含了这个变量，当这个变量改变时，整句代码就会被强制重新执行一次！
-                property var nodeData: (canvas.selectedNodeId !== "" && typeof CppNodeModel !== "undefined" && CppNodeModel && canvas.forcePropertyRefresh >= 0)
-                                       ? CppNodeModel.getNode(canvas.selectedNodeId)
-                                       : null
+                id: nodePropertyPanel
+
+                property var nodeData: root.selectedNodeData
 
                 color: "#2d2d2d"
                 border.color: "#3e3e3e"
@@ -716,40 +921,31 @@ ApplicationWindow {
                     anchors.margins: 8
                     spacing: 6
 
-                    // 节点标题
                     Label {
-                        // text: parent.parent.nodeData ? parent.parent.nodeData.title : ""
-                        text: nodeData ? nodeData.title : ""   // 改为 nodeData
+                        text: nodePropertyPanel.nodeData ? nodePropertyPanel.nodeData.title : ""
                         color: "#ffffff"
                         font.bold: true
                         font.pixelSize: 14
                     }
 
-                    // 节点类型
                     Label {
-                        // text: "Type: " + (parent.parent.nodeData ? parent.parent.nodeData.nodeType : "")
-                        text: "Type: " + (nodeData ? nodeData.nodeType : "")   // 改为
+                        text: "Type: " + (nodePropertyPanel.nodeData ? nodePropertyPanel.nodeData.nodeType : "")
                         color: "#aaaaaa"
                         font.pixelSize: 11
                     }
 
-                    // 坐标
                     Label {
-                        // text: "Position: (" + Math.round(parent.parent.nodeData ? parent.parent.nodeData.x : 0) + ", " + Math.round(parent.parent.nodeData ? parent.parent.nodeData.y : 0) + ")"
-                        // text: "Position: (" + Math.round(nodeData ? nodeData.x : 0) + ", " + Math.round(nodeData ? nodeData.y : 0) + ")"   // 改为 nodeData
                         text: "Position: (" + Math.round(canvas.selectedNodeX) + ", " + Math.round(canvas.selectedNodeY) + ")"
                         color: "#aaaaaa"
                         font.pixelSize: 11
                     }
 
-                    // 分隔线
                     Rectangle {
                         Layout.fillWidth: true
-                        height: 1
+                        Layout.preferredHeight: 1
                         color: "#3e3e3e"
                     }
 
-                    // 参数列表（只读）
                     Label {
                         text: "Parameters"
                         color: "#cccccc"
@@ -757,38 +953,29 @@ ApplicationWindow {
                         font.pixelSize: 12
                     }
 
-                    // 参数列表
                     ListView {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
+                        model: nodePropertyPanel.nodeData ? nodePropertyPanel.nodeData.params : []
 
-                        model: nodeData ? nodeData.params : []   // 改为 nodeData
+                        delegate: ParamEditor {
+                            id: paramRow
 
-                        delegate: RowLayout {
-                            width: parent.width
-                            spacing: 8
+                            required property var modelData
 
-                            Label {
-                                text: modelData.name + ":"
-                                color: "#aaaaaa"
-                                font.pixelSize: 11
-                                Layout.minimumWidth: 60
-                            }
+                            width: ListView.view ? ListView.view.width : 0
+                            nodeId: canvas.selectedNodeId
+                            param: paramRow.modelData
+                            showLabel: true
 
-                            Label {
-                                text: {
-                                    if (modelData.type === "ENUM" && modelData.options) {
-                                        return modelData.options[modelData.value] || modelData.value
-                                    }
-                                    return modelData.value
+                            onValueEdited: function(editedNodeId, paramName, value) {
+                                if (root.nodeModel && editedNodeId !== "") {
+                                    root.nodeModel.updateNodeParam(editedNodeId, paramName, value)
                                 }
-                                color: "#cccccc"
-                                font.pixelSize: 11
-                                Layout.fillWidth: true
-                                elide: Text.ElideMiddle
                             }
                         }
+
                         ScrollBar.vertical: ScrollBar {}
                     }
                 }
@@ -796,17 +983,15 @@ ApplicationWindow {
         }
     }
 
-    // ── JSON 保存与读取对话框 ──
     FileDialog {
         id: saveDialog
         title: "Save Workflow"
         fileMode: FileDialog.SaveFile
         nameFilters: ["JSON Files (*.json)"]
         defaultSuffix: "json"
+
         onAccepted: {
-            if (CppWorkflowManager.saveWorkflow(selectedFile)) {
-                statusLabel.text = "Saved successfully: " + selectedFile
-            }
+            root.saveWorkflowTo(selectedFile)
         }
     }
 
@@ -815,57 +1000,213 @@ ApplicationWindow {
         title: "Load Workflow"
         fileMode: FileDialog.OpenFile
         nameFilters: ["JSON Files (*.json)"]
-        onAccepted: {
-            var maxNodeId = CppWorkflowManager.loadWorkflow(selectedFile)
-            if (maxNodeId >= 0) {
-                // 1. 同步计数器，防止新增节点时 ID 重复
-                canvas.nodeIdCounter = maxNodeId + 1
-                // 2. 清理选中状态
-                canvas.selectedNodeId = ""
-                // 3. 强制刷新属性面板
-                canvas.forcePropertyRefresh++
 
-                statusLabel.text = "Loaded successfully!"
+        onAccepted: {
+            root.loadWorkflowFrom(selectedFile)
+        }
+    }
+
+    Component.onCompleted: {
+        root.refreshSchemaDiagnostics()
+        if (root.diagnosticCount > 0) {
+            statusLabel.text = "Diagnostics available: " + root.diagnosticCount
+        }
+    }
+
+    Connections {
+        target: root.graphExecutor
+
+        function onRunningChanged() {
+            root.executionRunning = root.graphExecutor.running
+        }
+
+        function onExecutionStarted() {
+            root.executionRunning = true
+            root.suppressNextExecutionError = false
+            root.clearRuntimeDiagnostics()
+            statusLabel.text = "Executing workflow..."
+        }
+
+        function onExecutionValidationFailed(issues) {
+            root.suppressNextExecutionError = true
+            root.setRuntimeDiagnostics("Validation", issues)
+            statusLabel.text = "Validation failed. Issues: " + issues.length
+            root.openDiagnostics("Validation Issues")
+        }
+
+        function onExecutionError(errorMsg) {
+            root.executionRunning = false
+            if (root.suppressNextExecutionError) {
+                root.suppressNextExecutionError = false
+                return
+            }
+            root.setExecutionDiagnostic(errorMsg)
+            statusLabel.text = "Execution failed"
+            root.openDiagnostics("Execution Error")
+        }
+
+        function onExecutionFinished(order) {
+            root.executionRunning = false
+            statusLabel.text = "Executed successfully. Nodes run: " + order.length
+        }
+
+        function onExecutionCanceled() {
+            root.executionRunning = false
+            statusLabel.text = "Execution canceled"
+        }
+
+        function onRuntimeDiagnostic(diagnostic) {
+            const source = diagnostic && diagnostic.source ? diagnostic.source : "Runtime"
+            root.appendRuntimeDiagnostic(source, diagnostic)
+        }
+    }
+
+    Connections {
+        target: root.nodeModel
+
+        function onNodeContentChanged(nodeId) {
+            if (nodeId === "" || nodeId === canvas.selectedNodeId) {
+                root.refreshSelectedNodeData()
             }
         }
     }
 
-    // 监听 C++ 执行引擎的信号
-    Connections {
-        target: CppGraphExecutor
-        function onExecutionError(errorMsg) {
-            errorDialog.text = errorMsg
-            errorDialog.open()
-        }
-        function onExecutionFinished(order) {
-            statusLabel.text = "Executed successfully! Nodes run: " + order.length
-        }
-    }
-
-    // 死循环报错弹窗 (修复 implicitWidth 死循环版)
     Dialog {
-        id: errorDialog
-        title: "Execution Error"
+        id: diagnosticsDialog
+
+        title: root.diagnosticsTitle
         standardButtons: Dialog.Ok
         anchors.centerIn: parent
-        width: 360  // 【关键修复 1】：显式指定绝对宽度，切断隐式宽高的死循环计算
+        width: Math.min(root.width - 80, 720)
+        height: Math.min(root.height - 120, 520)
         modal: true
 
-        property alias text: errorLabel.text
+        contentItem: ColumnLayout {
+            spacing: 10
 
-        Label {
-            id: errorLabel
-            width: parent.width // 【关键修复 2】：绑定父级宽度
-            wrapMode: Text.Wrap // 【关键修复 3】：开启长文本自动换行
-            color: "#ff6b6b"
-            font.bold: true
+            Label {
+                Layout.fillWidth: true
+                text: root.diagnosticCount + " issue(s)"
+                color: root.diagnosticsHaveErrors ? "#ff8f8f" : "#cccccc"
+                font.bold: true
+            }
+
+            ListView {
+                id: diagnosticsList
+
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: root.diagnostics
+
+                delegate: Rectangle {
+                    id: diagnosticRow
+
+                    required property var modelData
+
+                    width: diagnosticsList.width
+                    height: diagnosticLayout.implicitHeight + 16
+                    radius: 4
+                    color: diagnosticRow.modelData.severity === "error" ? "#332020" : "#302f22"
+                    border.color: diagnosticRow.modelData.severity === "error" ? "#7a3030" : "#6f6226"
+
+                    ColumnLayout {
+                        id: diagnosticLayout
+
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        spacing: 4
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Label {
+                                text: diagnosticRow.modelData.source
+                                color: "#ffffff"
+                                font.bold: true
+                                font.pixelSize: 12
+                            }
+
+                            Label {
+                                text: diagnosticRow.modelData.severity
+                                color: diagnosticRow.modelData.severity === "error" ? "#ff8f8f" : "#fbbf24"
+                                font.pixelSize: 11
+                            }
+
+                            Item {
+                                Layout.fillWidth: true
+                            }
+
+                            Label {
+                                text: diagnosticRow.modelData.code
+                                visible: diagnosticRow.modelData.code !== ""
+                                color: "#888888"
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        TextArea {
+                            Layout.fillWidth: true
+                            text: diagnosticRow.modelData.message
+                            readOnly: true
+                            selectByMouse: true
+                            color: "#dddddd"
+                            font.pixelSize: 12
+                            wrapMode: TextEdit.Wrap
+                            padding: 0
+                            implicitHeight: Math.max(24, contentHeight + 4)
+
+                            background: Rectangle {
+                                color: "transparent"
+                            }
+                        }
+
+                        TextArea {
+                            Layout.fillWidth: true
+                            visible: diagnosticRow.modelData.nodeId !== ""
+                                     || diagnosticRow.modelData.nodeType !== ""
+                                     || diagnosticRow.modelData.location !== ""
+                            readOnly: true
+                            selectByMouse: true
+                            text: {
+                                const parts = []
+                                if (diagnosticRow.modelData.nodeId !== "") {
+                                    parts.push("node: " + diagnosticRow.modelData.nodeId)
+                                }
+                                if (diagnosticRow.modelData.nodeType !== "") {
+                                    parts.push("type: " + diagnosticRow.modelData.nodeType)
+                                }
+                                if (diagnosticRow.modelData.location !== "") {
+                                    parts.push("at: " + diagnosticRow.modelData.location)
+                                }
+                                return parts.join(" | ")
+                            }
+                            color: "#999999"
+                            font.pixelSize: 10
+                            wrapMode: TextEdit.Wrap
+                            padding: 0
+                            implicitHeight: visible ? Math.max(18, contentHeight + 4) : 0
+
+                            background: Rectangle {
+                                color: "transparent"
+                            }
+                        }
+                    }
+                }
+
+                ScrollBar.vertical: ScrollBar {}
+            }
         }
     }
 
-    // ── 状态栏占位 ──
-    footer: Label{
-        id:statusLabel
-        text:"Ready"
+    footer: Label {
+        id: statusLabel
+        text: "Ready"
         leftPadding: 12
         bottomPadding: 4
     }

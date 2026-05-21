@@ -1,84 +1,387 @@
 [
   {
-    "category": "图像处理",
+    "category": "Image",
     "types": [
       {
         "id": "LoadImage",
         "title": "Load Image",
+        "group": "IO",
+        "runtime": { "backend": "local_cpp", "executor": "LoadImage", "terminal": false, "preview": true, "cache": true },
         "inputs": [],
-        "outputs": [{ "name": "IMAGE", "type": "IMAGE" }],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
         "params": [
-          {
-            "name": "IMAGE",
-            "type": "FILE_SELECTOR",
-            "value": ""
-          }
-        ]
-      },
-      {
-        "id": "SaveImage",
-        "title": "Save Image",
-        "inputs": [{ "name": "IMAGE", "type": "IMAGE" }],
-        "outputs": [{ "name": "IMAGE", "type": "IMAGE" }],
-        "params": [
-          { "name": "filename", "type": "STRING", "value": "E:/Program/MP/SDKVersion/sizectorcameraproject2/data/output/output.png" }
+          { "name": "IMAGE", "type": "FILE_SELECTOR", "value": "" }
         ]
       },
       {
         "id": "ResizeImage",
         "title": "Resize Image",
-        "inputs": [{ "name": "IMAGE", "type": "IMAGE" }],
-        "outputs": [{ "name": "IMAGE", "type": "IMAGE" }],
+        "group": "Preprocessing",
+        "runtime": { "backend": "local_cpp", "executor": "ResizeImage", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
         "params": [
           { "name": "width", "type": "INT", "value": 512, "min": 64, "max": 4096 },
           { "name": "height", "type": "INT", "value": 512, "min": 64, "max": 4096 }
+        ]
+      },
+      {
+        "id": "PreviewImage",
+        "title": "Preview Image",
+        "group": "IO",
+        "runtime": { "backend": "local_cpp", "executor": "PreviewImage", "terminal": true, "preview": true, "cache": false, "sideEffect": true },
+        "inputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "outputs": [],
+        "params": []
+      },
+      {
+        "id": "CropImage",
+        "title": "Crop Image",
+        "group": "Preprocessing",
+        "runtime": { "backend": "local_cpp", "executor": "CropImage", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": [
+          { "name": "x", "type": "INT", "value": 0, "min": 0, "max": 16384 },
+          { "name": "y", "type": "INT", "value": 0, "min": 0, "max": 16384 },
+          { "name": "width", "type": "INT", "value": 512, "min": 1, "max": 16384 },
+          { "name": "height", "type": "INT", "value": 512, "min": 1, "max": 16384 }
+        ]
+      },
+      {
+        "id": "RotateImage",
+        "title": "Rotate Image",
+        "group": "Preprocessing",
+        "runtime": { "backend": "local_cpp", "executor": "RotateImage", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": [
+          { "name": "angle", "type": "ENUM", "value": 1, "options": ["0", "90", "180", "270"] }
+        ]
+      },
+      {
+        "id": "FlipImage",
+        "title": "Flip Image",
+        "group": "Preprocessing",
+        "runtime": { "backend": "local_cpp", "executor": "FlipImage", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": [
+          { "name": "mode", "type": "ENUM", "value": 0, "options": ["horizontal", "vertical", "both"] }
+        ]
+      },
+      {
+        "id": "ConvertColor",
+        "title": "Convert Color",
+        "group": "Preprocessing",
+        "runtime": { "backend": "local_cpp", "executor": "ConvertColor", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": [
+          { "name": "mode", "type": "ENUM", "value": 0, "options": ["RGB", "RGBA", "Grayscale"] }
+        ]
+      },
+      {
+        "id": "BrightnessContrast",
+        "title": "Brightness/Contrast",
+        "group": "Adjustment",
+        "runtime": { "backend": "local_cpp", "executor": "BrightnessContrast", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": [
+          { "name": "brightness", "type": "INT", "value": 0, "min": -255, "max": 255 },
+          { "name": "contrast", "type": "FLOAT", "value": 1.0, "min": 0.0, "max": 4.0 }
+        ]
+      },
+      {
+        "id": "GammaCorrection",
+        "title": "Gamma Correction",
+        "group": "Adjustment",
+        "runtime": { "backend": "local_cpp", "executor": "GammaCorrection", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": [
+          { "name": "gamma", "type": "FLOAT", "value": 1.0, "min": 0.01, "max": 10.0 }
+        ]
+      },
+      {
+        "id": "InvertImage",
+        "title": "Invert Image",
+        "group": "Adjustment",
+        "runtime": { "backend": "local_cpp", "executor": "InvertImage", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": []
+      },
+      {
+        "id": "ThresholdImage",
+        "title": "Threshold Image",
+        "group": "Adjustment",
+        "runtime": { "backend": "local_cpp", "executor": "ThresholdImage", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": [
+          { "name": "threshold", "type": "INT", "value": 128, "min": 0, "max": 255 },
+          { "name": "mode", "type": "ENUM", "value": 0, "options": ["binary", "binary inverted"] }
+        ]
+      },
+      {
+        "id": "BlurImage",
+        "title": "Blur Image",
+        "group": "Filter",
+        "runtime": { "backend": "local_cpp", "executor": "BlurImage", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": [
+          { "name": "radius", "type": "INT", "value": 2, "min": 1, "max": 64 }
+        ]
+      },
+      {
+        "id": "SharpenImage",
+        "title": "Sharpen Image",
+        "group": "Filter",
+        "runtime": { "backend": "local_cpp", "executor": "SharpenImage", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": [
+          { "name": "amount", "type": "FLOAT", "value": 1.0, "min": 0.0, "max": 5.0 }
+        ]
+      },
+      {
+        "id": "BlendImage",
+        "title": "Blend Image",
+        "group": "Composition",
+        "runtime": { "backend": "local_cpp", "executor": "BlendImage", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "base", "type": "IMAGE" },
+          { "name": "blend", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": [
+          { "name": "opacity", "type": "FLOAT", "value": 0.5, "min": 0, "max": 1 }
+        ]
+      },
+      {
+        "id": "CompositeImage",
+        "title": "Composite Image",
+        "group": "Composition",
+        "runtime": { "backend": "local_cpp", "executor": "CompositeImage", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "background", "type": "IMAGE" },
+          { "name": "foreground", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": [
+          { "name": "x", "type": "INT", "value": 0, "min": -16384, "max": 16384 },
+          { "name": "y", "type": "INT", "value": 0, "min": -16384, "max": 16384 },
+          { "name": "opacity", "type": "FLOAT", "value": 1.0, "min": 0, "max": 1 }
+        ]
+      },
+      {
+        "id": "ImageToMask",
+        "title": "Image To Mask",
+        "group": "Mask",
+        "runtime": { "backend": "local_cpp", "executor": "ImageToMask", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "MASK", "type": "MASK" }
+        ],
+        "params": []
+      },
+      {
+        "id": "MaskToImage",
+        "title": "Mask To Image",
+        "group": "Mask",
+        "runtime": { "backend": "local_cpp", "executor": "MaskToImage", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "MASK", "type": "MASK" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": []
+      },
+      {
+        "id": "SaveImage",
+        "title": "Save Image",
+        "group": "IO",
+        "runtime": { "backend": "local_cpp", "executor": "SaveImage", "terminal": true, "preview": true, "cache": false, "sideEffect": true },
+        "inputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "outputs": [],
+        "params": [
+          { "name": "filename", "type": "STRING", "value": "data/output/output.png" }
         ]
       }
     ]
   },
   {
-    "category": "采样器",
+    "category": "Loaders",
+    "types": [
+      {
+        "id": "LoadCheckpoint",
+        "title": "Load Checkpoint",
+        "runtime": { "backend": "python", "executor": "LoadCheckpoint", "terminal": false, "preview": false, "cache": true },
+        "inputs": [],
+        "outputs": [
+          { "name": "MODEL", "type": "MODEL" },
+          { "name": "CLIP", "type": "CLIP" },
+          { "name": "VAE", "type": "VAE" }
+        ],
+        "params": [
+          { "name": "ckpt_name", "type": "STRING", "value": "python_backend/models/v1-5-pruned-emaonly-fp16.safetensors" }
+        ]
+      }
+    ]
+  },
+  {
+    "category": "Sampling",
     "types": [
       {
         "id": "KSampler",
         "title": "KSampler",
+        "runtime": { "backend": "python", "executor": "KSampler", "terminal": false, "preview": false, "cache": true },
         "inputs": [
           { "name": "model", "type": "MODEL" },
           { "name": "positive", "type": "CONDITIONING" },
           { "name": "negative", "type": "CONDITIONING" },
           { "name": "latent_image", "type": "LATENT" }
         ],
-        "outputs": [{ "name": "LATENT", "type": "LATENT" }],
+        "outputs": [
+          { "name": "LATENT", "type": "LATENT" }
+        ],
         "params": [
           { "name": "seed", "type": "INT", "value": 123456, "min": 0, "max": 999999999 },
           { "name": "steps", "type": "INT", "value": 20, "min": 1, "max": 100 },
           { "name": "cfg", "type": "FLOAT", "value": 7.5, "min": 0, "max": 100 },
-          { "name": "sampler", "type": "ENUM", "value": 0, "options": ["euler", "euler_ancestral", "heun"] }
+          { "name": "sampler", "type": "ENUM", "value": 0, "options": ["euler", "euler_ancestral", "heun", "dpmpp_2m"] },
+          { "name": "scheduler", "type": "ENUM", "value": 0, "options": ["normal", "karras", "exponential", "simple"] },
+          { "name": "denoise", "type": "FLOAT", "value": 1.0, "min": 0, "max": 1 }
         ]
       }
     ]
   },
   {
-    "category": "条件控制",
+    "category": "Conditioning",
     "types": [
       {
         "id": "CLIPTextEncode",
         "title": "CLIP Text Encode",
-        "inputs": [{"name": "clip", "type": "CLIP"}],
-        "outputs": [{"name": "CONDITIONING", "type": "CONDITIONING"}],
-        "params": [{"name": "text", "type": "STRING", "value": "beautiful scenery"}]
-      },
+        "runtime": { "backend": "python", "executor": "CLIPTextEncode", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "clip", "type": "CLIP" }
+        ],
+        "outputs": [
+          { "name": "CONDITIONING", "type": "CONDITIONING" }
+        ],
+        "params": [
+          { "name": "text", "type": "STRING", "value": "beautiful scenery", "multiline": true }
+        ]
+      }
+    ]
+  },
+  {
+    "category": "Latent",
+    "types": [
       {
         "id": "EmptyLatentImage",
         "title": "Empty Latent Image",
+        "runtime": { "backend": "python", "executor": "EmptyLatentImage", "terminal": false, "preview": false, "cache": true },
         "inputs": [],
         "outputs": [
-          {"name": "LATENT", "type": "LATENT"}],
+          { "name": "LATENT", "type": "LATENT" }
+        ],
         "params": [
-          {"name": "width", "type": "INT", "value": 512, "min": 64, "max": 4096},
-          {"name": "height", "type": "INT", "value": 512, "min": 64, "max": 4096},
-          {"name": "batch_size", "type": "INT", "value": 1, "min": 1, "max": 64}
+          { "name": "width", "type": "INT", "value": 512, "min": 64, "max": 4096 },
+          { "name": "height", "type": "INT", "value": 512, "min": 64, "max": 4096 },
+          { "name": "batch_size", "type": "INT", "value": 1, "min": 1, "max": 64 }
         ]
+      }
+    ]
+  },
+  {
+    "category": "VAE",
+    "types": [
+      {
+        "id": "VAEDecode",
+        "title": "VAE Decode",
+        "runtime": { "backend": "python", "executor": "VAEDecode", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "samples", "type": "LATENT" },
+          { "name": "vae", "type": "VAE" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": []
+      },
+      {
+        "id": "VAEEncode",
+        "title": "VAE Encode",
+        "runtime": { "backend": "python", "executor": "VAEEncode", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "pixels", "type": "IMAGE" },
+          { "name": "vae", "type": "VAE" }
+        ],
+        "outputs": [
+          { "name": "LATENT", "type": "LATENT" }
+        ],
+        "params": []
       }
     ]
   }

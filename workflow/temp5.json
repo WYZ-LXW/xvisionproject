@@ -1,0 +1,212 @@
+{
+    "connections": [
+        {
+            "fromNodeId": "node_4",
+            "fromPortIndex": 0,
+            "id": "conn_2",
+            "toNodeId": "node_8",
+            "toPortIndex": 0
+        },
+        {
+            "fromNodeId": "node_8",
+            "fromPortIndex": 0,
+            "id": "conn_3",
+            "toNodeId": "node_10",
+            "toPortIndex": 0
+        },
+        {
+            "fromNodeId": "node_8",
+            "fromPortIndex": 0,
+            "id": "conn_4",
+            "toNodeId": "node_6",
+            "toPortIndex": 0
+        },
+        {
+            "fromNodeId": "node_10",
+            "fromPortIndex": 0,
+            "id": "conn_5",
+            "toNodeId": "node_11",
+            "toPortIndex": 0
+        },
+        {
+            "fromNodeId": "node_6",
+            "fromPortIndex": 0,
+            "id": "conn_7",
+            "toNodeId": "node_12",
+            "toPortIndex": 0
+        },
+        {
+            "fromNodeId": "node_9",
+            "fromPortIndex": 0,
+            "id": "conn_10",
+            "toNodeId": "node_13",
+            "toPortIndex": 0
+        },
+        {
+            "fromNodeId": "node_6",
+            "fromPortIndex": 0,
+            "id": "conn_11",
+            "toNodeId": "node_9",
+            "toPortIndex": 0
+        },
+        {
+            "fromNodeId": "node_4",
+            "fromPortIndex": 0,
+            "id": "conn_13",
+            "toNodeId": "node_14",
+            "toPortIndex": 0
+        },
+        {
+            "fromNodeId": "node_14",
+            "fromPortIndex": 0,
+            "id": "conn_14",
+            "toNodeId": "node_15",
+            "toPortIndex": 0
+        },
+        {
+            "fromNodeId": "node_15",
+            "fromPortIndex": 0,
+            "id": "conn_15",
+            "toNodeId": "node_16",
+            "toPortIndex": 0
+        },
+        {
+            "fromNodeId": "node_14",
+            "fromPortIndex": 0,
+            "id": "conn_18",
+            "toNodeId": "node_9",
+            "toPortIndex": 1
+        },
+        {
+            "fromNodeId": "node_11",
+            "fromPortIndex": 0,
+            "id": "conn_19",
+            "toNodeId": "node_17",
+            "toPortIndex": 0
+        },
+        {
+            "fromNodeId": "node_17",
+            "fromPortIndex": 0,
+            "id": "conn_20",
+            "toNodeId": "node_5",
+            "toPortIndex": 0
+        }
+    ],
+    "nodes": [
+        {
+            "id": "node_4",
+            "paramValues": {
+                "IMAGE": "D:/ProgramData/cppproject/qtqml/sizectorcameraproject2/data/input/103758_00001.png"
+            },
+            "type": "LoadImage",
+            "x": -669.9446966629843,
+            "y": 339.8595982800612
+        },
+        {
+            "id": "node_5",
+            "paramValues": {
+            },
+            "type": "PreviewImage",
+            "x": 685.0677800663882,
+            "y": 456.3209782649599
+        },
+        {
+            "id": "node_6",
+            "paramValues": {
+                "mode": 2
+            },
+            "type": "ConvertColor",
+            "x": -320.78626761702276,
+            "y": -12.098554204867156
+        },
+        {
+            "id": "node_8",
+            "paramValues": {
+                "mode": 0
+            },
+            "type": "FlipImage",
+            "x": -792.3995363229822,
+            "y": 25.004769568810758
+        },
+        {
+            "id": "node_9",
+            "paramValues": {
+                "opacity": 0.5,
+                "x": 0,
+                "y": 0
+            },
+            "type": "CompositeImage",
+            "x": -421.58267632150455,
+            "y": 653.4404304554766
+        },
+        {
+            "id": "node_10",
+            "paramValues": {
+            },
+            "type": "ImageToMask",
+            "x": -249.3301668649633,
+            "y": 463.777618368582
+        },
+        {
+            "id": "node_11",
+            "paramValues": {
+            },
+            "type": "MaskToImage",
+            "x": 87.59958950550799,
+            "y": 466.16969889402367
+        },
+        {
+            "id": "node_12",
+            "paramValues": {
+            },
+            "type": "PreviewImage",
+            "x": 170.1291739638989,
+            "y": -24.47184174277959
+        },
+        {
+            "id": "node_13",
+            "paramValues": {
+            },
+            "type": "PreviewImage",
+            "x": 80.20721116327218,
+            "y": 680.3512814301074
+        },
+        {
+            "id": "node_14",
+            "paramValues": {
+                "height": 512,
+                "width": 512
+            },
+            "type": "ResizeImage",
+            "x": -734.087250829104,
+            "y": 1016.6378170876985
+        },
+        {
+            "id": "node_15",
+            "paramValues": {
+                "angle": 1
+            },
+            "type": "RotateImage",
+            "x": -362.21036486610717,
+            "y": 1134.2996308396619
+        },
+        {
+            "id": "node_16",
+            "paramValues": {
+            },
+            "type": "PreviewImage",
+            "x": 502.31424441710317,
+            "y": 1080.4759301188612
+        },
+        {
+            "id": "node_17",
+            "paramValues": {
+                "mode": 1
+            },
+            "type": "FlipImage",
+            "x": 357.67599999999993,
+            "y": 480
+        }
+    ],
+    "schemaVersion": 2
+}

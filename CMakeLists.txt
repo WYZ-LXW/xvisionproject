@@ -35,16 +35,35 @@ qt_add_qml_module(appsizectorcameraproject2
     SOURCES cameracontrol.h cameracontrol.cpp
     QML_FILES Port.qml
     QML_FILES Node.qml
+    QML_FILES ParamEditor.qml
     QML_FILES NodeMenu.qml
     SOURCES nodemodel.h nodemodel.cpp
     SOURCES connectionmodel.h connectionmodel.cpp
     QML_FILES ConnectionCurve.qml
     SOURCES workflowmanager.h workflowmanager.cpp
+    SOURCES graphruntime.h
+    SOURCES graphsnapshot.h
+    SOURCES localexecutionworker.h localexecutionworker.cpp
+    SOURCES runtimecontract.h runtimecontract.cpp
+    SOURCES executionplan.h
+    SOURCES graphcompiler.h graphcompiler.cpp
+    SOURCES localcppruntime.h localcppruntime.cpp
     SOURCES graphexecutor.h graphexecutor.cpp
+    SOURCES datatyperegistry.h datatyperegistry.cpp
+    SOURCES runtimevalue.h runtimevalue.cpp
+    SOURCES executioncache.h executioncache.cpp
+    SOURCES nodeexecutionbackend.h
+    SOURCES localcppbackend.h localcppbackend.cpp
+    SOURCES pythonbackendclient.h pythonbackendclient.cpp
+    SOURCES pythonbackendsession.h pythonbackendsession.cpp
     SOURCES nodeexecutor.h
-    SOURCES nodeexecutor.cpp
+    SOURCES nodefactory.cpp
+    SOURCES executors/executorhelpers.h
+    SOURCES executors/imageexecutors.h executors/imageexecutors.cpp
+    SOURCES executors/aiplaceholderexecutors.h executors/aiplaceholderexecutors.cpp
     SOURCES previewimageprovider.h previewimageprovider.cpp
-    SOURCES configmanager.h configmanager.cpp
+    SOURCES noderegistry.h noderegistry.cpp
+    SOURCES workspacepaths.h workspacepaths.cpp
     # RESOURCES resources.qrc
 )
 
@@ -68,6 +87,9 @@ set_target_properties(appsizectorcameraproject2 PROPERTIES
 
 target_link_libraries(appsizectorcameraproject2
     PRIVATE Qt6::Quick Qt6::Core Qt6::Quick3D Qt6::QuickControls2)
+
+target_compile_definitions(appsizectorcameraproject2
+    PRIVATE SIZ_PROJECT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 # 链接时只需要写这一个名字，CMake 会自动处理头文件路径和 lib 链接
 target_link_libraries(appsizectorcameraproject2 PRIVATE mplibrary)

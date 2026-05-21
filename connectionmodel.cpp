@@ -69,6 +69,7 @@ void ConnectionModel::addConnection(const QString &fromNode, int fromPort, const
 
     m_connections.append(conn);
     endInsertRows();
+    emit documentChanged();
 }
 
 void ConnectionModel::removeConnection(const QString &connectionId)
@@ -78,6 +79,7 @@ void ConnectionModel::removeConnection(const QString &connectionId)
             beginRemoveRows(QModelIndex(), i, i);
             m_connections.removeAt(i);
             endRemoveRows();
+            emit documentChanged();
             break;
         }
     }
@@ -85,6 +87,7 @@ void ConnectionModel::removeConnection(const QString &connectionId)
 
 void ConnectionModel::removeConnectionByPort(const QString &nodeId, int portIndex, bool isInput)
 {
+    bool removed = false;
     // 倒序遍历，安全删除匹配的连线
     for (int i = m_connections.size() - 1; i >= 0; --i) {
         const auto& conn = m_connections[i];
@@ -100,17 +103,25 @@ void ConnectionModel::removeConnectionByPort(const QString &nodeId, int portInde
             beginRemoveRows(QModelIndex(), i, i);
             m_connections.removeAt(i);
             endRemoveRows();
+            removed = true;
         }
+    }
+    if (removed) {
+        emit documentChanged();
     }
 }
 
 
 void ConnectionModel::clear()
 {
+    const bool hadConnections = !m_connections.isEmpty();
     beginResetModel();
     m_connections.clear();
     m_counter = 0;
     endResetModel();
+    if (hadConnections) {
+        emit documentChanged();
+    }
 }
 
 QJsonArray ConnectionModel::toJson() const
@@ -171,12 +182,17 @@ ConnectionData ConnectionModel::findInputConnection(const QString &toNodeId, int
 
 void ConnectionModel::removeConnectionsByNode(const QString &nodeId)
 {
+    bool removed = false;
     // 倒序安全遍历删除
     for (int i = m_connections.size() - 1; i >= 0; --i) {
         if (m_connections[i].fromNodeId == nodeId || m_connections[i].toNodeId == nodeId) {
             beginRemoveRows(QModelIndex(), i, i);
             m_connections.removeAt(i);
             endRemoveRows();
+            removed = true;
         }
+    }
+    if (removed) {
+        emit documentChanged();
     }
 }

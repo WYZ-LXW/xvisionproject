@@ -7,17 +7,19 @@
 #include <QFile>
 #include <QDebug>
 #include <QDirIterator>
+#include <QVariantMap>
 
 #include "cameracontrol.h"
 #include "nodemodel.h"
 #include "connectionmodel.h"
 #include "workflowmanager.h"
 #include "graphexecutor.h"
-#include "configmanager.h"
+#include "noderegistry.h"
+#include "datatyperegistry.h"
 
 #include "previewimageprovider.h"
 
-// 供 nodeexecutor.cpp 跨文件直接存图使用
+// Shared preview provider used by local C++ executors.
 PreviewImageProvider *g_imageProvider = nullptr;
 
 
@@ -41,8 +43,14 @@ int main(int argc, char *argv[])
     auto *cameraS = new CameraControl(&app);
     engine.rootContext()->setContextProperty("cameraS", cameraS);
 
+    DataTypeRegistry cppDataTypeRegistry;
+    engine.rootContext()->setContextProperty("CppDataTypeRegistry", &cppDataTypeRegistry);
+
+    NodeSchemaRegistry cppNodeRegistry;
+    engine.rootContext()->setContextProperty("CppNodeRegistry", &cppNodeRegistry);
+
     // 【新增】：实例化 C++ 数据模型，并暴露给 QML
-    NodeModel cppNodeModel;
+    NodeModel cppNodeModel(&cppNodeRegistry);
     engine.rootContext()->setContextProperty("CppNodeModel", &cppNodeModel);
 
     // 【新增】：实例化连线模型并暴露给 QML
@@ -57,43 +65,18 @@ int main(int argc, char *argv[])
     GraphExecutor cppGraphExecutor(&cppNodeModel, &cppConnectionModel);
     engine.rootContext()->setContextProperty("CppGraphExecutor", &cppGraphExecutor);
 
+    engine.setInitialProperties({
+        {"dataTypeRegistry", QVariant::fromValue(static_cast<QObject *>(&cppDataTypeRegistry))},
+        {"nodeRegistry", QVariant::fromValue(static_cast<QObject *>(&cppNodeRegistry))},
+        {"nodeModel", QVariant::fromValue(static_cast<QObject *>(&cppNodeModel))},
+        {"connectionModel", QVariant::fromValue(static_cast<QObject *>(&cppConnectionModel))},
+        {"workflowManager", QVariant::fromValue(static_cast<QObject *>(&cppWorkflowManager))},
+        {"graphExecutor", QVariant::fromValue(static_cast<QObject *>(&cppGraphExecutor))}
+    });
+
     // 【新增】：实例化图像提供者，并以 "workflow" 为前缀注册到 QML 引擎
     g_imageProvider = new PreviewImageProvider();
     engine.addImageProvider(QLatin1String("workflow"), g_imageProvider);
-
-    // ConfigManager cppConfigManager;
-    // engine.rootContext()->setContextProperty("CppConfigManager", &cppConfigManager);
-
-    ConfigManager *cppConfigManager = new ConfigManager(&app);
-    engine.rootContext()->setContextProperty("CppConfigManager", cppConfigManager);
-
-
-    // // ========== 测试代码开始 ==========
-    // qDebug() << "========== Testing Resource File ==========";
-
-    // // 先测试不使用资源前缀的直接路径
-    // qDebug() << "Current working directory:" << QDir::currentPath();
-
-    // QFile testFile(":/config/nodes_config.json");
-    // if (testFile.exists()) {
-    //     qDebug() << "✅ Resource found!";
-    //     if (testFile.open(QIODevice::ReadOnly)) {
-    //         QByteArray data = testFile.readAll();
-    //         qDebug() << "File size:" << data.size();
-    //         qDebug() << "First 200 chars:" << data.left(200);
-    //     }
-    // } else {
-    //     qDebug() << "❌ Resource NOT found!";
-
-    //     // 列出所有可用资源
-    //     qDebug() << "Available resources in :/ :";
-    //     QDirIterator it(":", QDirIterator::Subdirectories);
-    //     while (it.hasNext()) {
-    //         qDebug() << "  " << it.next();
-    //     }
-    // }
-    // qDebug() << "===========================================";
-    // // ========== 测试代码结束 ==========
 
     // const QUrl url(QStringLiteral("qrc:/sizectorcameraproject2/main.qml"));
     // 解决QTP0001报错必须修改的地方

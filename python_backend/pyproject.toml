@@ -1,0 +1,18 @@
+[project]
+name = "sizector-backend"
+version = "0.1.0"
+description = "Python backend protocol stub for the Qt workflow runtime."
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+# Install torch separately with the CUDA wheel selected from pytorch.org.
+sd15 = [
+    "accelerate",
+    "diffusers>=0.35,<0.39",
+    "safetensors",
+    "transformers>=4.41.2,<5",
+]
+
+[tool.pyright]
+pythonVersion = "3.11"

@@ -1,33 +1,23 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
 Popup {
-    id: popup
+    id: popupRoot
+
+    property var nodeTypes: []
+    property var filteredNodes: []
+    property point spawnScenePos: Qt.point(0, 0)
+
+    signal nodeSelected(var typeDef, point scenePos)
+
     modal: false
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-
-    // property var onNodeSelected: null   // 新增：回调属性
-
-
-    // 输入参数
-    property var nodeTypes: []           // 节点类型数据
-    property var spawnScenePos: Qt.point(0, 0)  // 节点生成位置（Scene 坐标）
-
-    property string contextType: "canvas" // canvas / node / port
-    property string targetNodeId: ""     // 节点右键时用
-
-    // 输出信号
-    // signal nodeTypeSelected(var typeDef, var scenePos)   // 选择节点类型
-    signal deleteNode(string nodeId)                     // 删除节点
-    signal duplicateNode(string nodeId)                  // 复制节点
-
-    signal nodeSelected(var typeDef, var scenePos)
-
-    // 菜单尺寸
-    width: 260
-    height: Math.min(400, listView.contentHeight + searchField.height + 20)
+    width: 280
+    height: Math.min(420, searchField.implicitHeight + nodeList.contentHeight + 24)
 
     background: Rectangle {
         color: "#2d2d2d"
@@ -37,168 +27,155 @@ Popup {
 
     ColumnLayout {
         anchors.fill: parent
-        spacing: 0
+        anchors.margins: 8
+        spacing: 6
 
-        // 搜索框
         TextField {
             id: searchField
             Layout.fillWidth: true
-            Layout.margins: 8
-            placeholderText: "搜索节点..."
-            color: "white"
+            placeholderText: "Search nodes"
+            color: "#ffffff"
             font.pixelSize: 12
+            selectByMouse: true
+
             background: Rectangle {
                 color: "#1e1e1e"
                 radius: 4
-                border.color: parent.focus ? "#4a9eff" : "#404040"
+                border.color: searchField.activeFocus ? "#4a9eff" : "#404040"
             }
-            onTextChanged: filterModel.updateFilter(text)
+
+            onTextChanged: popupRoot.updateFilter(text)
             onAccepted: {
-                if (listView.count > 0) {
-                    listView.currentIndex = 0
-                    listView.currentItem.trigger()
+                if (nodeList.count > 0) {
+                    nodeList.currentIndex = Math.max(0, nodeList.currentIndex)
+                    nodeList.currentItem.trigger()
                 }
             }
-            Keys.onDownPressed: listView.incrementCurrentIndex()
-            Keys.onUpPressed: listView.decrementCurrentIndex()
+            Keys.onDownPressed: nodeList.incrementCurrentIndex()
+            Keys.onUpPressed: nodeList.decrementCurrentIndex()
         }
 
-        // 节点列表
         ListView {
-            id: listView
+            id: nodeList
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            model: filterModel
+            model: popupRoot.filteredNodes
             currentIndex: -1
 
-            // 分类头
-            section.property: "category"
-            section.delegate: Rectangle {
-                width: parent.width
-                height: 24
-                color: "#2d2d2d"
-                Label {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 8
-                    text: section
-                    color: "#888888"
-                    font.pixelSize: 10
-                    font.bold: true
-                }
-                Rectangle {
-                    anchors.bottom: parent.bottom
-                    width: parent.width
-                    height: 1
-                    color: "#3e3e3e"
-                }
-            }
-
-            // 节点项
             delegate: Rectangle {
-                id: delegateItem
-                width: ListView.view.width
-                height: 28
-                color: ListView.isCurrentItem ? "#4a9eff" : (hovered ? "#3e3e3e" : "transparent")
+                id: nodeRow
 
-                property bool hovered: false
+                required property var modelData
+
+                width: ListView.view ? ListView.view.width : 0
+                height: 34
+                radius: 3
+                color: nodeMouse.containsMouse || ListView.isCurrentItem ? "#3e3e3e" : "transparent"
 
                 function trigger() {
-                    // if (model.typeDef) {
-                    if (modelData.typeDef) {  // ← 这里也改
-                        if (popup.onNodeSelected) {
-                            // popup.onNodeSelected(model.typeDef, popup.spawnScenePos)
-                            popup.nodeSelected(modelData.typeDef, popup.spawnScenePos)
-                        }
-                        popup.close()
+                    popupRoot.nodeSelected(nodeRow.modelData.typeDef, popupRoot.spawnScenePos)
+                    popupRoot.close()
+                }
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    spacing: 1
+
+                    Label {
+                        text: nodeRow.modelData.title
+                        color: "#eeeeee"
+                        font.pixelSize: 12
+                        elide: Text.ElideRight
+                        width: parent.width
+                    }
+
+                    Label {
+                        text: nodeRow.modelData.category
+                        color: "#888888"
+                        font.pixelSize: 10
+                        elide: Text.ElideRight
+                        width: parent.width
                     }
                 }
 
-                Label {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    // text: model.title || ""
-                    text: modelData.title || ""
-                    color: parent.ListView.isCurrentItem ? "#ffffff" : "#cccccc"
-                    font.pixelSize: 12
-                }
-
                 MouseArea {
+                    id: nodeMouse
                     anchors.fill: parent
                     hoverEnabled: true
-                    onEntered: parent.hovered = true
-                    onExited: parent.hovered = false
-                    onClicked: parent.trigger()
+                    onClicked: nodeRow.trigger()
                 }
             }
 
-            ScrollBar.vertical: ScrollBar { }
+            ScrollBar.vertical: ScrollBar {}
         }
     }
 
     onOpened: {
         searchField.text = ""
+        updateFilter("")
+        nodeList.currentIndex = -1
         searchField.forceActiveFocus()
-        listView.currentIndex = -1
-        filterModel.updateFilter("")
     }
 
-    // 智能定位
     function popupAt(viewX, viewY, scenePos, types) {
-        spawnScenePos = scenePos
-        nodeTypes = types
+        popupRoot.spawnScenePos = scenePos
+        popupRoot.nodeTypes = types || []
+        popupRoot.updateFilter("")
 
-        var win = popup.parent.Window
-        var px = viewX
-        var py = viewY
-
-        if (px + width > win.width) px = viewX - width
-        if (py + height > win.height) py = win.height - height
-        if (py < 0) py = 0
-
-        popup.x = px
-        popup.y = py
-        open()
+        const maxWidth = popupRoot.parent ? popupRoot.parent.width : 1280
+        const maxHeight = popupRoot.parent ? popupRoot.parent.height : 960
+        popupRoot.x = Math.max(0, Math.min(viewX, maxWidth - popupRoot.width))
+        popupRoot.y = Math.max(0, Math.min(viewY, maxHeight - popupRoot.height))
+        popupRoot.open()
     }
 
-    // 过滤模型
-    QtObject {
-        id: filterModel
-        property var sourceData: []
-        property int count: 0
+    function updateFilter(text) {
+        const needle = (text || "").toLowerCase()
+        const result = []
 
-        function updateFilter(text) {
-            var filtered = []
-            var lowerText = text.toLowerCase()
+        for (let i = 0; i < popupRoot.nodeTypes.length; ++i) {
+            const category = popupRoot.nodeTypes[i]
+            const categoryName = category.category || "Other"
+            const groups = category.groups || []
 
-            // model: filterModel.sourceData   // 直接绑定，不要动态赋值
-
-            for (var i = 0; i < popup.nodeTypes.length; i++) {
-                var category = popup.nodeTypes[i]
-                var hasMatch = false
-
-                for (var j = 0; j < category.types.length; j++) {
-                    var type = category.types[j]
-                    if (lowerText === "" || type.title.toLowerCase().indexOf(lowerText) >= 0 || type.id.toLowerCase().indexOf(lowerText) >= 0) {
-                        filtered.push({
-                            category: category.category,
-                            title: type.title,
-                            typeDef: type
-                        })
-                        hasMatch = true
+            if (groups.length > 0) {
+                for (let groupIndex = 0; groupIndex < groups.length; ++groupIndex) {
+                    const group = groups[groupIndex]
+                    const groupName = group.group || "Other"
+                    const groupTypes = group.types || []
+                    for (let j = 0; j < groupTypes.length; ++j) {
+                        popupRoot.appendSearchResult(result, needle, categoryName, groupName, groupTypes[j])
                     }
                 }
+            } else {
+                const types = category.types || []
+                for (let j = 0; j < types.length; ++j) {
+                    popupRoot.appendSearchResult(result, needle, categoryName, "", types[j])
+                }
             }
+        }
 
-            sourceData = filtered
-            count = filtered.length
-            listView.model = filtered
+        popupRoot.filteredNodes = result
+    }
 
+    function appendSearchResult(result, needle, categoryName, groupName, typeDef) {
+        const title = typeDef.title || typeDef.id || ""
+        const id = typeDef.id || ""
+        const path = groupName !== "" ? categoryName + " / " + groupName : categoryName
+        if (needle === ""
+                || title.toLowerCase().indexOf(needle) >= 0
+                || id.toLowerCase().indexOf(needle) >= 0
+                || path.toLowerCase().indexOf(needle) >= 0) {
+            result.push({
+                category: path,
+                title: title,
+                typeDef: typeDef
+            })
         }
     }
 }
-
-
-

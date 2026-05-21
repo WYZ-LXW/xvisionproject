@@ -55,6 +55,9 @@ public:
     // 一键删除与指定节点相关的所有进出连线
     Q_INVOKABLE void removeConnectionsByNode(const QString &nodeId);
 
+signals:
+    void documentChanged();
+
 private:
     QList<ConnectionData> m_connections;
     int m_counter = 0; // 用于生成唯一ID

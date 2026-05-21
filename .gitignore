@@ -1,0 +1,75 @@
+# Generated files
+*~
+*.autosave
+*.core
+*.moc
+*.o
+*.obj
+*.orig
+*.rej
+*_pch.h.cpp
+*_resource.rc
+*.qm
+.#*
+*.*#
+tags
+.DS_Store
+.directory
+Thumbs.db
+
+# Build systems
+Makefile*
+*.prl
+/.qmake.cache
+/.qmake.stash
+build/
+build-*/
+build*/
+.moc/
+.obj/
+.pch/
+.rcc/
+.uic/
+
+# Qt Creator
+*.pro.user*
+*.qbs.user*
+CMakeLists.txt.user*
+
+# Visual Studio
+*.ib_pdb_index
+*.idb
+*.ilk
+*.pdb
+*.sln
+*.suo
+*.vcproj
+*vcproj.*.*.user
+*.ncb
+*.sdf
+*.opensdf
+*.vcxproj
+*vcxproj.*
+
+# Libraries and binaries
+*.a
+*.dll
+*.exe
+*.so
+*.so.*
+*.debug
+*.res
+*.rc
+*.app
+
+# Editors
+*.flc
+.*.swp
+
+# Python
+*.pyc
+__pycache__/
+
+# Local runtime configuration
+settings/runtime.json
+!settings/runtime.example.json

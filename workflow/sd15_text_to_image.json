@@ -1,0 +1,138 @@
+{
+    "connections": [
+        {
+            "fromNodeId": "node_1",
+            "fromPortIndex": 0,
+            "id": "conn_0",
+            "toNodeId": "node_5",
+            "toPortIndex": 0
+        },
+        {
+            "fromNodeId": "node_1",
+            "fromPortIndex": 1,
+            "id": "conn_1",
+            "toNodeId": "node_2",
+            "toPortIndex": 0
+        },
+        {
+            "fromNodeId": "node_1",
+            "fromPortIndex": 1,
+            "id": "conn_2",
+            "toNodeId": "node_3",
+            "toPortIndex": 0
+        },
+        {
+            "fromNodeId": "node_2",
+            "fromPortIndex": 0,
+            "id": "conn_3",
+            "toNodeId": "node_5",
+            "toPortIndex": 1
+        },
+        {
+            "fromNodeId": "node_3",
+            "fromPortIndex": 0,
+            "id": "conn_4",
+            "toNodeId": "node_5",
+            "toPortIndex": 2
+        },
+        {
+            "fromNodeId": "node_4",
+            "fromPortIndex": 0,
+            "id": "conn_5",
+            "toNodeId": "node_5",
+            "toPortIndex": 3
+        },
+        {
+            "fromNodeId": "node_5",
+            "fromPortIndex": 0,
+            "id": "conn_6",
+            "toNodeId": "node_6",
+            "toPortIndex": 0
+        },
+        {
+            "fromNodeId": "node_1",
+            "fromPortIndex": 2,
+            "id": "conn_7",
+            "toNodeId": "node_6",
+            "toPortIndex": 1
+        },
+        {
+            "fromNodeId": "node_6",
+            "fromPortIndex": 0,
+            "id": "conn_8",
+            "toNodeId": "node_7",
+            "toPortIndex": 0
+        }
+    ],
+    "nodes": [
+        {
+            "id": "node_1",
+            "paramValues": {
+                "ckpt_name": "python_backend/models/v1-5-pruned-emaonly-fp16.safetensors"
+            },
+            "type": "LoadCheckpoint",
+            "x": 120,
+            "y": 80
+        },
+        {
+            "id": "node_2",
+            "paramValues": {
+                "text": "a quiet mountain lake at sunrise, detailed, cinematic light"
+            },
+            "type": "CLIPTextEncode",
+            "x": 460,
+            "y": 40
+        },
+        {
+            "id": "node_3",
+            "paramValues": {
+                "text": "low quality, blurry, distorted"
+            },
+            "type": "CLIPTextEncode",
+            "x": 460,
+            "y": 240
+        },
+        {
+            "id": "node_4",
+            "paramValues": {
+                "batch_size": 1,
+                "height": 768,
+                "width": 512
+            },
+            "type": "EmptyLatentImage",
+            "x": 460,
+            "y": 440
+        },
+        {
+            "id": "node_5",
+            "paramValues": {
+                "cfg": 7.5,
+                "denoise": 1,
+                "sampler": 0,
+                "scheduler": 0,
+                "seed": 123456,
+                "steps": 23
+            },
+            "type": "KSampler",
+            "x": 800,
+            "y": 170
+        },
+        {
+            "id": "node_6",
+            "paramValues": {
+            },
+            "type": "VAEDecode",
+            "x": 1160,
+            "y": 210
+        },
+        {
+            "id": "node_7",
+            "paramValues": {
+            },
+            "type": "PreviewImage",
+            "x": 1480,
+            "y": 260
+        }
+    ],
+    "schemaVersion": 2
+}

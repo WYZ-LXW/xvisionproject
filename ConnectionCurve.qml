@@ -20,8 +20,8 @@ Shape {
     antialiasing: true
 
     ShapePath {
-        strokeColor: isActive ? Qt.lighter(root.lineColor, 1.5) : root.lineColor
-        strokeWidth: isActive ? root.lineWidth + 1 : root.lineWidth
+        strokeColor: root.isActive ? Qt.lighter(root.lineColor, 1.5) : root.lineColor
+        strokeWidth: root.isActive ? root.lineWidth + 1 : root.lineWidth
         fillColor: "transparent"
         capStyle: ShapePath.RoundCap
 
