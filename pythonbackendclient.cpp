@@ -1,4 +1,4 @@
-#include "pythonbackendclient.h"
+﻿#include "pythonbackendclient.h"
 
 #include "runtimecontract.h"
 #include "workspacepaths.h"
@@ -174,7 +174,7 @@ bool PythonBackendClient::ensureStarted(QString *errorMessage)
         return true;
     }
 
-    const QString scriptPath = QDir(projectRoot()).filePath("python_backend/sizector_backend/server.py");
+    const QString scriptPath = QDir(projectRoot()).filePath("python_backend/flowgraph_backend/server.py");
     if (!QFileInfo::exists(scriptPath)) {
         *errorMessage = QString("Python backend server script was not found: %1").arg(scriptPath);
         return false;
@@ -368,3 +368,4 @@ void PythonBackendClient::stopProcess()
         m_process.waitForFinished(1000);
     }
 }
+

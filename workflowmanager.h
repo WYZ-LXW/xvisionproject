@@ -19,6 +19,15 @@ public:
     Q_INVOKABLE bool saveWorkflow(const QString &fileUrl);
     Q_INVOKABLE bool saveCurrentWorkflow();
     Q_INVOKABLE int loadWorkflow(const QString &fileUrl);
+    Q_INVOKABLE QString currentWorkflowJson() const;
+    Q_INVOKABLE QString cleanWorkflowJson() const;
+    Q_INVOKABLE int loadWorkflowJson(const QString &jsonText);
+    Q_INVOKABLE int restoreWorkflowJson(const QString &jsonText, const QString &fileUrl, bool dirty);
+    Q_INVOKABLE int restoreWorkflowJsonWithCleanSnapshot(const QString &jsonText,
+                                                         const QString &fileUrl,
+                                                         const QString &cleanJson);
+    Q_INVOKABLE int nodeCount() const;
+    Q_INVOKABLE int connectionCount() const;
     Q_INVOKABLE void newWorkflow();
     Q_INVOKABLE bool hasCurrentFile() const;
 
@@ -31,12 +40,15 @@ signals:
 
 private:
     void markDirty();
+    void recomputeDirty();
+    void setCleanWorkflowJson(const QString &jsonText);
     void setDirty(bool dirty);
     void setCurrentFileUrl(const QString &fileUrl);
 
     NodeModel *m_nodeModel = nullptr;
     ConnectionModel *m_connModel = nullptr;
     QString m_currentFileUrl;
+    QString m_cleanWorkflowJson;
     bool m_dirty = false;
 };
 

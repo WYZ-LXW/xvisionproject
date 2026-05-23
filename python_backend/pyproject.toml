@@ -1,5 +1,5 @@
 [project]
-name = "sizector-backend"
+name = "flowgraph-backend"
 version = "0.1.0"
 description = "Python backend protocol stub for the Qt workflow runtime."
 requires-python = ">=3.10"

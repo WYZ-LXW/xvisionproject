@@ -2,11 +2,14 @@
 
 #include "graphcompiler.h"
 #include "localexecutionworker.h"
+#include "previewimageprovider.h"
 #include "runtimecontract.h"
 
 #include <QSet>
 #include <QThread>
 #include <QVariantMap>
+
+extern PreviewImageProvider *g_imageProvider;
 
 LocalCppRuntime::LocalCppRuntime(NodeModel *nodeModel, ConnectionModel *connModel, QObject *parent)
     : GraphRuntime(parent), m_nodeModel(nodeModel), m_connModel(connModel)
@@ -77,6 +80,29 @@ bool LocalCppRuntime::isRunning() const
     return m_running;
 }
 
+QString LocalCppRuntime::documentId() const
+{
+    return m_documentId;
+}
+
+void LocalCppRuntime::setDocumentId(const QString &documentId)
+{
+    const QString nextDocumentId = documentId.trimmed().isEmpty()
+        ? QStringLiteral("tab_default")
+        : documentId.trimmed();
+    if (m_documentId == nextDocumentId) {
+        return;
+    }
+
+    m_documentId = nextDocumentId;
+    emit documentIdChanged();
+}
+
+bool LocalCppRuntime::hasPreviewImage(const QString &documentId, const QString &nodeId) const
+{
+    return g_imageProvider && g_imageProvider->hasImage(documentId, nodeId);
+}
+
 void LocalCppRuntime::handleWorkerFinished(const QStringList &executionOrder)
 {
     emit executionFinished(executionOrder);
@@ -116,7 +142,11 @@ GraphSnapshot LocalCppRuntime::createSnapshot() const
 void LocalCppRuntime::startWorker(const ExecutionPlan &plan)
 {
     auto *thread = new QThread(this);
-    auto *worker = new LocalExecutionWorker(plan, m_cancelFlag, &m_executionCache, m_pythonBackendSession);
+    auto *worker = new LocalExecutionWorker(plan,
+                                            m_cancelFlag,
+                                            &m_executionCache,
+                                            m_pythonBackendSession,
+                                            m_documentId);
     worker->moveToThread(thread);
 
     m_workerThread = thread;

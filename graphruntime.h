@@ -28,7 +28,7 @@ signals:
     void executionValidationFailed(const QVariantList &issues);
     void executionCanceled();
     void nodeStateChanged(const QString &nodeId, const QString &state, const QString &message);
-    void nodePreviewUpdated(const QString &nodeId);
+    void nodePreviewUpdated(const QString &documentId, const QString &nodeId);
     void runtimeDiagnostic(const QVariantMap &diagnostic);
 };
 

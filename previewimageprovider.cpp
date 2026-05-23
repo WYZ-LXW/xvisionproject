@@ -5,6 +5,12 @@ PreviewImageProvider::PreviewImageProvider()
 {
 }
 
+QString PreviewImageProvider::imageKey(const QString &documentId, const QString &nodeId)
+{
+    const QString cleanDocumentId = documentId.trimmed();
+    return cleanDocumentId.isEmpty() ? nodeId : QString("%1/%2").arg(cleanDocumentId, nodeId);
+}
+
 QImage PreviewImageProvider::requestImage(const QString &id, QSize *size, const QSize &requestedSize)
 {
     QMutexLocker locker(&m_mutex);
@@ -41,4 +47,16 @@ void PreviewImageProvider::setImage(const QString &nodeId, const QImage &image)
 {
     QMutexLocker locker(&m_mutex);
     m_images[nodeId] = image;
+}
+
+void PreviewImageProvider::setImage(const QString &documentId, const QString &nodeId, const QImage &image)
+{
+    QMutexLocker locker(&m_mutex);
+    m_images[imageKey(documentId, nodeId)] = image;
+}
+
+bool PreviewImageProvider::hasImage(const QString &documentId, const QString &nodeId) const
+{
+    QMutexLocker locker(&m_mutex);
+    return m_images.contains(imageKey(documentId, nodeId));
 }

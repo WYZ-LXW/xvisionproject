@@ -38,6 +38,7 @@ public:
                                   std::shared_ptr<std::atomic_bool> cancelFlag,
                                   ExecutionCache *cache,
                                   PythonBackendSession *pythonSession,
+                                  const QString &documentId,
                                   QObject *parent = nullptr);
 
 public slots:
@@ -45,7 +46,7 @@ public slots:
 
 signals:
     void nodeStateChanged(const QString &nodeId, const QString &state, const QString &message);
-    void nodePreviewUpdated(const QString &nodeId);
+    void nodePreviewUpdated(const QString &documentId, const QString &nodeId);
     void runtimeDiagnostic(const QVariantMap &diagnostic);
     void executionFinished(const QStringList &executionOrder);
     void executionError(const QString &errorMessage);
@@ -67,6 +68,7 @@ private:
     std::shared_ptr<std::atomic_bool> m_cancelFlag;
     ExecutionCache *m_cache = nullptr;
     PythonBackendSession *m_pythonSession = nullptr;
+    QString m_documentId;
     WorkerDataBus m_dataBus;
 };
 

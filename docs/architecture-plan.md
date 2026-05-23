@@ -1,4 +1,4 @@
-# Architecture Plan
+﻿# Architecture Plan
 
 This project is moving toward a native Qt/QML node-based image workflow tool.
 The product direction is not to rewrite every AI operator in C++, and not to be
@@ -81,7 +81,7 @@ The runtime is moving away from hard-coded local execution. `LocalExecutionWorke
 now dispatches through backend adapters:
 
 - `LocalCppBackend` wraps the existing C++ `NodeFactory` executors.
-- `PythonBackendClient` starts `python_backend/sizector_backend/server.py` on
+- `PythonBackendClient` starts `python_backend/flowgraph_backend/server.py` on
   demand with `QProcess`.
 - Python executable selection is explicit: `SIZ_PYTHON` has the highest
   priority, then `settings/runtime.json`, then the system `python` on `PATH`.
@@ -137,7 +137,7 @@ stable, it can be split into a separate project if needed.
 - Added backend diagnostic events for Python runtime info, node start/finish,
   model loading, sampling progress, image saving, and Python node errors.
 - Refactored the SD1.5 demo from a one-call Diffusers pipeline into a small
-  ComfyUI-style object chain under `python_backend/sizector_backend/ai/`:
+  ComfyUI-style object chain under `python_backend/flowgraph_backend/ai/`:
   model manager, conditioning, latent creation, sampler, and VAE decode.
 
 ### 2026-05-19
@@ -188,6 +188,55 @@ stable, it can be split into a separate project if needed.
   object handles cannot be reused.
 - Added cache hit/miss and runtime control events to the shared diagnostics
   stream.
+- Renamed the Python backend package from `sizector_backend` to
+  `flowgraph_backend` and updated C++ launch paths/imports.
+- Formalized workflow document migration: missing-version legacy documents are
+  treated as v1 and loaded through the v2 schema path, while unsupported future
+  versions are rejected.
+- Removed `nodeId` from pure-node execution cache keys so duplicate nodes with
+  identical inputs and parameters can share cached outputs.
+- Rehydrates cached preview images for the current node when cached IMAGE output
+  is reused.
+- Changed global MSAA from hard-coded 8x to configurable samples with a 4x
+  default; `SIZ_MSAA_SAMPLES` or `settings/runtime.json` can override it.
+- Normalized bundled workflow examples to schemaVersion 2 instance documents.
+- Added a first real Queue/History loop in the workspace sidebar. Queue entries
+  capture workflow JSON snapshots, can be started sequentially, and completed
+  runs are recorded with status, duration, diagnostics count, and rerun support.
+- Added `WorkflowManager` snapshot helpers so UI-level execution requests can
+  store and reload compact workflow documents without going through temporary
+  files.
+- Refined queue snapshot loading for the single-document interim state: empty
+  untitled canvases can be replaced directly, unsaved user edits show a
+  save/discard/cancel dialog, and transient queue/history snapshots can be
+  replaced by the next queued item without repeated prompts.
+- Fixed queue execution ownership: ordinary `Run` now executes only the active
+  workflow tab and no longer drains queued jobs afterward. The top toolbar queue
+  action is now an explicit enqueue action, while the workspace Queue panel owns
+  queue starting.
+- Added a first multi-workflow tab shell. Tabs store compact workflow snapshots,
+  file URL, dirty state, and transient queue/history state; switching tabs
+  restores the selected snapshot into the existing graph model as an interim
+  bridge before a full multi-document model is introduced.
 
-Next recommended step: continue expanding the base image-processing nodes now
-that the menu taxonomy can scale without becoming a flat list.
+### 2026-05-23
+
+- Hardened the first multi-tab shell: property panel text now guards against
+  transient missing node fields, empty workflows are blocked from queue enqueue,
+  and closing the app prompts when any workflow tab has unsaved changes.
+- Added document-scoped preview cache keys. Runtime preview updates now carry a
+  document id, nodes request previews by `documentId/nodeId`, and switching tabs
+  can rehydrate each tab's own latest preview instead of sharing a global node-id
+  cache.
+- Tightened multi-tab document behavior: preview nodes now ask the runtime
+  whether a preview exists before touching the image provider, workflow dirty
+  state is computed by comparing the current document snapshot against its clean
+  snapshot, and loading an already-open workflow switches to the existing tab.
+- Reordered application object lifetime so the QML engine is destroyed before
+  the C++ models/runtimes exposed to QML, preventing dangling QML references
+  during shutdown.
+
+Next recommended step: replace the snapshot-based tab bridge with real
+`WorkflowDocument` objects owned by a document manager, then make queue/history
+run immutable document snapshots without loading them into the visible canvas.
+

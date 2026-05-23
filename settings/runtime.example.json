@@ -1,5 +1,8 @@
 {
     "python": {
         "executable": "C:/Path/To/Your/Conda/envs/your_env/python.exe"
+    },
+    "ui": {
+        "msaaSamples": 4
     }
 }

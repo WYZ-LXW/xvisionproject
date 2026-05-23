@@ -22,6 +22,21 @@ ApplicationWindow {
     property var selectedNodeData: null
     property string diagnosticsTitle: "Diagnostics"
     property bool suppressNextExecutionError: false
+    property string activeWorkspaceSection: "Queue"
+    property var executionQueue: []
+    property var executionHistory: []
+    property int nextExecutionRequestId: 1
+    property var activeExecutionItem: null
+    property var activeExecutionStartedAt: null
+    property bool activeExecutionRecorded: false
+    property var pendingSnapshotRunItem: null
+    property string pendingSnapshotRunSource: ""
+    property bool runPendingSnapshotAfterSave: false
+    property string transientWorkflowSnapshot: ""
+    property var workflowTabs: []
+    property int activeWorkflowTabId: 0
+    property int nextWorkflowTabId: 1
+    property bool allowCloseWithoutPrompt: false
 
     readonly property int diagnosticCount: root.diagnostics.length
     readonly property bool diagnosticsHaveErrors: {
@@ -113,13 +128,214 @@ ApplicationWindow {
         return normalized.substring(normalized.lastIndexOf("/") + 1)
     }
 
+    function normalizedWorkflowFileKey(fileUrl) {
+        if (!fileUrl || String(fileUrl) === "") {
+            return ""
+        }
+
+        let key = decodeURIComponent(String(fileUrl)).replace(/\\/g, "/")
+        if (key.startsWith("file:///")) {
+            key = key.substring(8)
+        } else if (key.startsWith("file://")) {
+            key = key.substring(7)
+        }
+        return key.toLowerCase()
+    }
+
+    function workflowTabForFile(fileUrl) {
+        const targetKey = root.normalizedWorkflowFileKey(fileUrl)
+        if (targetKey === "") {
+            return null
+        }
+
+        for (let i = 0; i < root.workflowTabs.length; ++i) {
+            const tab = root.workflowTabs[i]
+            if (root.normalizedWorkflowFileKey(tab.fileUrl) === targetKey) {
+                return tab
+            }
+        }
+        return null
+    }
+
     function workflowDirty() {
         return root.workflowManager ? root.workflowManager.dirty : false
     }
 
+    function workflowTabById(tabId) {
+        for (let i = 0; i < root.workflowTabs.length; ++i) {
+            if (root.workflowTabs[i].id === tabId) {
+                return root.workflowTabs[i]
+            }
+        }
+        return null
+    }
+
+    function activeWorkflowTab() {
+        return root.workflowTabById(root.activeWorkflowTabId)
+    }
+
+    function workflowTabTitle(tab) {
+        if (!tab) {
+            return "Untitled"
+        }
+        if (tab.id === root.activeWorkflowTabId && root.workflowManager) {
+            const currentName = root.workflowDisplayName(root.workflowManager.currentFileUrl)
+            return currentName === "Untitled" ? tab.title : currentName
+        }
+        return tab.title || "Untitled"
+    }
+
+    function workflowDocumentId(tabId) {
+        return tabId > 0 ? "tab_" + tabId : "tab_default"
+    }
+
+    function activeWorkflowDocumentId() {
+        return root.workflowDocumentId(root.activeWorkflowTabId)
+    }
+
+    function syncRuntimeDocumentId() {
+        if (root.graphExecutor) {
+            root.graphExecutor.documentId = root.activeWorkflowDocumentId()
+        }
+    }
+
+    function workflowTabDirty(tab) {
+        if (!tab) {
+            return false
+        }
+        if (tab.id === root.activeWorkflowTabId) {
+            return root.workflowDirty()
+        }
+        if (tab.cleanSnapshot !== undefined) {
+            return tab.snapshot !== tab.cleanSnapshot
+        }
+        return !!tab.dirty
+    }
+
     function workflowDisplayTitle() {
-        const name = root.workflowDisplayName(root.workflowManager ? root.workflowManager.currentFileUrl : "")
+        const tab = root.activeWorkflowTab()
+        const name = tab ? root.workflowTabTitle(tab)
+                         : root.workflowDisplayName(root.workflowManager ? root.workflowManager.currentFileUrl : "")
         return root.workflowDirty() ? name + " *" : name
+    }
+
+    function replaceWorkflowTab(updatedTab) {
+        const nextTabs = []
+        let replaced = false
+        for (let i = 0; i < root.workflowTabs.length; ++i) {
+            if (root.workflowTabs[i].id === updatedTab.id) {
+                nextTabs.push(updatedTab)
+                replaced = true
+            } else {
+                nextTabs.push(root.workflowTabs[i])
+            }
+        }
+        if (!replaced) {
+            nextTabs.push(updatedTab)
+        }
+        root.workflowTabs = nextTabs
+    }
+
+    function captureActiveWorkflowTab() {
+        if (!root.workflowManager || root.activeWorkflowTabId === 0) {
+            return
+        }
+
+        const tab = root.activeWorkflowTab()
+        if (!tab) {
+            return
+        }
+
+        const currentName = root.workflowDisplayName(root.workflowManager.currentFileUrl)
+        const title = currentName === "Untitled" ? (tab.title || "Untitled") : currentName
+        root.replaceWorkflowTab({
+            id: tab.id,
+            title: title,
+            fileUrl: root.workflowManager.currentFileUrl,
+            snapshot: root.workflowManager.currentWorkflowJson(),
+            cleanSnapshot: root.workflowManager.cleanWorkflowJson(),
+            dirty: root.workflowDirty(),
+            transientSnapshot: root.transientWorkflowSnapshot
+        })
+    }
+
+    function ensureWorkflowTabs() {
+        if (!root.workflowManager || root.workflowTabs.length > 0) {
+            return
+        }
+
+        const id = root.nextWorkflowTabId++
+        root.activeWorkflowTabId = id
+        root.workflowTabs = [{
+            id: id,
+            title: "Untitled " + id,
+            fileUrl: root.workflowManager.currentFileUrl,
+            snapshot: root.workflowManager.currentWorkflowJson(),
+            cleanSnapshot: root.workflowManager.cleanWorkflowJson(),
+            dirty: root.workflowDirty(),
+            transientSnapshot: root.transientWorkflowSnapshot
+        }]
+    }
+
+    function createNewWorkflowTab() {
+        if (!root.workflowManager || root.executionRunning) {
+            return
+        }
+
+        root.ensureWorkflowTabs()
+        root.captureActiveWorkflowTab()
+
+        const id = root.nextWorkflowTabId++
+        root.workflowManager.newWorkflow()
+        root.transientWorkflowSnapshot = ""
+        root.resetCanvasForWorkflow(1)
+        root.activeWorkflowTabId = id
+        root.workflowTabs = root.workflowTabs.concat([{
+            id: id,
+            title: "Untitled " + id,
+            fileUrl: "",
+            snapshot: root.workflowManager.currentWorkflowJson(),
+            cleanSnapshot: root.workflowManager.cleanWorkflowJson(),
+            dirty: false,
+            transientSnapshot: ""
+        }])
+        root.syncRuntimeDocumentId()
+        statusLabel.text = "New workflow tab"
+    }
+
+    function switchWorkflowTab(tabId) {
+        if (!root.workflowManager || root.executionRunning || tabId === root.activeWorkflowTabId) {
+            return
+        }
+
+        root.ensureWorkflowTabs()
+        root.captureActiveWorkflowTab()
+
+        let targetTab = null
+        for (let i = 0; i < root.workflowTabs.length; ++i) {
+            if (root.workflowTabs[i].id === tabId) {
+                targetTab = root.workflowTabs[i]
+                break
+            }
+        }
+        if (!targetTab) {
+            return
+        }
+
+        const maxNodeId = root.workflowManager.restoreWorkflowJsonWithCleanSnapshot(
+                    targetTab.snapshot,
+                    targetTab.fileUrl || "",
+                    targetTab.cleanSnapshot || "")
+        if (maxNodeId < 0) {
+            statusLabel.text = "Workflow tab failed to load"
+            return
+        }
+
+        root.activeWorkflowTabId = targetTab.id
+        root.transientWorkflowSnapshot = targetTab.transientSnapshot || ""
+        root.resetCanvasForWorkflow(maxNodeId + 1)
+        root.syncRuntimeDocumentId()
+        statusLabel.text = "Switched: " + root.workflowTabTitle(targetTab)
     }
 
     function refreshSelectedNodeData() {
@@ -139,15 +355,14 @@ ApplicationWindow {
         canvas.contentY = 0
         canvas.updateStatus()
         root.clearRuntimeDiagnostics()
+        root.syncRuntimeDocumentId()
     }
 
     function newWorkflow() {
         if (!root.workflowManager || root.executionRunning) {
             return
         }
-        root.workflowManager.newWorkflow()
-        root.resetCanvasForWorkflow(1)
-        statusLabel.text = "New workflow"
+        root.createNewWorkflowTab()
     }
 
     function saveWorkflowTo(fileUrl) {
@@ -155,6 +370,8 @@ ApplicationWindow {
             return false
         }
         if (root.workflowManager.saveWorkflow(String(fileUrl))) {
+            root.transientWorkflowSnapshot = ""
+            root.captureActiveWorkflowTab()
             statusLabel.text = "Saved: " + root.workflowDisplayName(root.workflowManager.currentFileUrl)
             return true
         }
@@ -164,30 +381,81 @@ ApplicationWindow {
 
     function saveCurrentWorkflow() {
         if (!root.workflowManager) {
-            return
+            return false
         }
         if (!root.workflowManager.hasCurrentFile()) {
             saveDialog.open()
-            return
+            return false
         }
         if (root.workflowManager.saveCurrentWorkflow()) {
+            root.transientWorkflowSnapshot = ""
+            root.captureActiveWorkflowTab()
             statusLabel.text = "Saved: " + root.workflowDisplayName(root.workflowManager.currentFileUrl)
-        } else {
-            statusLabel.text = "Save failed"
+            return true
         }
+        statusLabel.text = "Save failed"
+        return false
     }
 
     function loadWorkflowFrom(fileUrl) {
         if (!root.workflowManager || !fileUrl || String(fileUrl) === "") {
             return
         }
+        root.ensureWorkflowTabs()
+        root.captureActiveWorkflowTab()
+
+        const existingTab = root.workflowTabForFile(fileUrl)
+        if (existingTab) {
+            root.switchWorkflowTab(existingTab.id)
+            statusLabel.text = "Switched to open workflow: " + root.workflowTabTitle(existingTab)
+            return
+        }
+
         const maxNodeId = root.workflowManager.loadWorkflow(String(fileUrl))
         if (maxNodeId >= 0) {
+            root.transientWorkflowSnapshot = ""
             root.resetCanvasForWorkflow(maxNodeId + 1)
+            root.captureActiveWorkflowTab()
             statusLabel.text = "Loaded: " + root.workflowDisplayName(root.workflowManager.currentFileUrl)
         } else {
             statusLabel.text = "Load failed"
         }
+    }
+
+    function workflowIsEmptyScratch() {
+        return root.workflowManager
+                && !root.workflowManager.hasCurrentFile()
+                && root.workflowManager.nodeCount() === 0
+                && root.workflowManager.connectionCount() === 0
+    }
+
+    function dirtyWorkflowTabs() {
+        const dirtyTabs = []
+        for (let i = 0; i < root.workflowTabs.length; ++i) {
+            const tab = root.workflowTabs[i]
+            if (root.workflowTabDirty(tab)) {
+                dirtyTabs.push(tab)
+            }
+        }
+        return dirtyTabs
+    }
+
+    function hasDirtyWorkflowTabs() {
+        return root.dirtyWorkflowTabs().length > 0
+    }
+
+    function dirtyWorkflowSummary() {
+        const dirtyTabs = root.dirtyWorkflowTabs()
+        if (dirtyTabs.length === 0) {
+            return "No unsaved workflows."
+        }
+
+        const names = []
+        for (let i = 0; i < dirtyTabs.length && i < 4; ++i) {
+            names.push(root.workflowTabTitle(dirtyTabs[i]))
+        }
+        const suffix = dirtyTabs.length > names.length ? "\n..." : ""
+        return dirtyTabs.length + " unsaved workflow(s):\n" + names.join("\n") + suffix
     }
 
     function clearExecutionCache() {
@@ -206,10 +474,309 @@ ApplicationWindow {
         statusLabel.text = "Python backend restarted"
     }
 
+    function timeLabel(date) {
+        return Qt.formatDateTime(date || new Date(), "hh:mm:ss")
+    }
+
+    function workflowSummaryTitle() {
+        const tab = root.activeWorkflowTab()
+        if (tab) {
+            return root.workflowTabTitle(tab)
+        }
+        const name = root.workflowDisplayName(root.workflowManager ? root.workflowManager.currentFileUrl : "")
+        return name === "Untitled" ? "Untitled workflow" : name
+    }
+
+    function buildExecutionItem(source) {
+        if (!root.workflowManager) {
+            return null
+        }
+
+        const id = root.nextExecutionRequestId++
+        return {
+            id: id,
+            source: source || "Run",
+            title: root.workflowSummaryTitle(),
+            tabId: root.activeWorkflowTabId,
+            snapshot: root.workflowManager.currentWorkflowJson(),
+            nodeCount: root.workflowManager.nodeCount(),
+            connectionCount: root.workflowManager.connectionCount(),
+            createdAt: root.timeLabel(new Date())
+        }
+    }
+
+    function prepareExecution(item) {
+        root.activeExecutionItem = item
+        root.activeExecutionStartedAt = new Date()
+        root.activeExecutionRecorded = false
+    }
+
+    function recordExecutionResult(status, message, nodesRun) {
+        if (!root.activeExecutionItem || root.activeExecutionRecorded) {
+            return
+        }
+
+        const shouldContinueQueue = root.activeExecutionItem.source === "Queue"
+        const completedAt = new Date()
+        const startedAt = root.activeExecutionStartedAt || completedAt
+        const durationMs = Math.max(0, completedAt - startedAt)
+        const record = {
+            id: root.activeExecutionItem.id,
+            title: root.activeExecutionItem.title,
+            source: root.activeExecutionItem.source,
+            tabId: root.activeExecutionItem.tabId || 0,
+            snapshot: root.activeExecutionItem.snapshot,
+            nodeCount: root.activeExecutionItem.nodeCount,
+            connectionCount: root.activeExecutionItem.connectionCount,
+            createdAt: root.activeExecutionItem.createdAt,
+            completedAt: root.timeLabel(completedAt),
+            durationText: (durationMs / 1000).toFixed(1) + "s",
+            status: status,
+            message: message || "",
+            nodesRun: nodesRun || 0,
+            diagnosticCount: root.runtimeDiagnostics.length
+        }
+
+        const nextHistory = root.executionHistory.slice()
+        nextHistory.unshift(record)
+        if (nextHistory.length > 50) {
+            nextHistory.length = 50
+        }
+        root.executionHistory = nextHistory
+        root.activeExecutionRecorded = true
+        root.activeExecutionItem = null
+        root.activeExecutionStartedAt = null
+
+        if (shouldContinueQueue && root.executionQueue.length > 0) {
+            Qt.callLater(root.processNextQueueItem)
+        }
+    }
+
+    function statusColor(status) {
+        switch (status) {
+        case "succeeded": return "#5fbf7a"
+        case "failed": return "#ff8f8f"
+        case "canceled": return "#fbbf24"
+        default: return "#cccccc"
+        }
+    }
+
+    function runCurrentWorkflow() {
+        if (!root.graphExecutor || root.executionRunning) {
+            return
+        }
+
+        const item = root.buildExecutionItem("Run")
+        if (!item) {
+            return
+        }
+
+        root.prepareExecution(item)
+        root.syncRuntimeDocumentId()
+        root.graphExecutor.executeGraph()
+    }
+
+    function enqueueCurrentWorkflow(autoStart) {
+        if (!root.workflowManager) {
+            return
+        }
+
+        root.ensureWorkflowTabs()
+        root.captureActiveWorkflowTab()
+        if (root.workflowManager.nodeCount() === 0) {
+            statusLabel.text = "Empty workflow cannot be queued"
+            return
+        }
+        const item = root.buildExecutionItem("Queue")
+        if (!item) {
+            return
+        }
+
+        const nextQueue = root.executionQueue.slice()
+        nextQueue.push(item)
+        root.executionQueue = nextQueue
+        root.activeWorkspaceSection = "Queue"
+        statusLabel.text = "Queued: " + item.title
+
+        if (autoStart) {
+            Qt.callLater(root.processNextQueueItem)
+        }
+    }
+
+    function removeQueueItem(itemId) {
+        const nextQueue = []
+        for (let i = 0; i < root.executionQueue.length; ++i) {
+            if (root.executionQueue[i].id !== itemId) {
+                nextQueue.push(root.executionQueue[i])
+            }
+        }
+        root.executionQueue = nextQueue
+    }
+
+    function clearExecutionQueue() {
+        root.executionQueue = []
+        statusLabel.text = "Queue cleared"
+    }
+
+    function setPendingSnapshotRun(item, source) {
+        root.pendingSnapshotRunItem = item
+        root.pendingSnapshotRunSource = source || "Run"
+    }
+
+    function clearPendingSnapshotRun() {
+        root.pendingSnapshotRunItem = null
+        root.pendingSnapshotRunSource = ""
+        root.runPendingSnapshotAfterSave = false
+    }
+
+    function requeuePendingSnapshotRun() {
+        if (root.pendingSnapshotRunItem && root.pendingSnapshotRunSource === "Queue") {
+            const nextQueue = root.executionQueue.slice()
+            nextQueue.unshift(root.pendingSnapshotRunItem)
+            root.executionQueue = nextQueue
+        }
+        root.clearPendingSnapshotRun()
+    }
+
+    function requestSnapshotRunConflict(item, source) {
+        root.setPendingSnapshotRun(item, source)
+        statusLabel.text = "Current workflow has unsaved changes"
+        snapshotConflictDialog.open()
+    }
+
+    function saveAndRunPendingSnapshot() {
+        if (!root.pendingSnapshotRunItem || !root.workflowManager) {
+            root.clearPendingSnapshotRun()
+            return
+        }
+
+        if (!root.workflowManager.hasCurrentFile()) {
+            root.runPendingSnapshotAfterSave = true
+            snapshotConflictDialog.close()
+            saveDialog.open()
+            return
+        }
+
+        if (root.saveCurrentWorkflow()) {
+            root.runPendingSnapshotAfterSave = false
+            root.continuePendingSnapshotRun()
+        }
+    }
+
+    function discardAndRunPendingSnapshot() {
+        snapshotConflictDialog.close()
+        root.continuePendingSnapshotRun()
+    }
+
+    function cancelPendingSnapshotRun() {
+        snapshotConflictDialog.close()
+        root.requeuePendingSnapshotRun()
+        statusLabel.text = "Queued run canceled"
+    }
+
+    function continuePendingSnapshotRun() {
+        const item = root.pendingSnapshotRunItem
+        const source = root.pendingSnapshotRunSource
+        root.clearPendingSnapshotRun()
+        root.loadAndRunSnapshotItem(item, source)
+    }
+
+    function loadAndRunSnapshotItem(item, source) {
+        if (!item || root.executionRunning || !root.workflowManager || !root.graphExecutor) {
+            return
+        }
+
+        const currentSnapshot = root.workflowManager.currentWorkflowJson()
+        let maxNodeId = canvas.nodeIdCounter - 1
+        if (currentSnapshot !== item.snapshot) {
+            maxNodeId = root.workflowManager.loadWorkflowJson(item.snapshot)
+            if (maxNodeId < 0) {
+                statusLabel.text = "Queued workflow failed to load"
+                return
+            }
+            root.transientWorkflowSnapshot = item.snapshot
+            root.resetCanvasForWorkflow(maxNodeId + 1)
+        }
+
+        const runItem = {
+            id: root.nextExecutionRequestId++,
+            source: source || item.source || "Run",
+            title: item.title,
+            tabId: item.tabId || 0,
+            snapshot: item.snapshot,
+            nodeCount: item.nodeCount,
+            connectionCount: item.connectionCount,
+            createdAt: root.timeLabel(new Date())
+        }
+        root.prepareExecution(runItem)
+        root.syncRuntimeDocumentId()
+        root.graphExecutor.executeGraph()
+    }
+
+    function runSnapshotItem(item, source) {
+        if (!item || root.executionRunning || !root.workflowManager || !root.graphExecutor) {
+            return
+        }
+
+        if (item.tabId && item.tabId !== root.activeWorkflowTabId && root.workflowTabById(item.tabId)) {
+            root.switchWorkflowTab(item.tabId)
+            if (item.tabId !== root.activeWorkflowTabId) {
+                return
+            }
+        }
+
+        const currentSnapshot = root.workflowManager.currentWorkflowJson()
+        const hasUnsavedUserContent = root.workflowDirty()
+                && currentSnapshot !== item.snapshot
+                && currentSnapshot !== root.transientWorkflowSnapshot
+                && !root.workflowIsEmptyScratch()
+        if (hasUnsavedUserContent) {
+            root.requestSnapshotRunConflict(item, source)
+            return
+        }
+
+        root.loadAndRunSnapshotItem(item, source)
+    }
+
+    function processNextQueueItem() {
+        if (root.executionRunning || root.executionQueue.length === 0) {
+            return
+        }
+
+        const nextQueue = root.executionQueue.slice()
+        const item = nextQueue.shift()
+        root.executionQueue = nextQueue
+        root.activeWorkspaceSection = "Queue"
+        root.runSnapshotItem(item, "Queue")
+    }
+
+    function rerunHistoryItem(item) {
+        root.runSnapshotItem(item, "History")
+    }
+
     width: 1280
     height: 960
     visible: true
     title: qsTr("Workflow Editor") + " - " + root.workflowDisplayTitle()
+
+    onClosing: function(closeEvent) {
+        if (root.allowCloseWithoutPrompt) {
+            return
+        }
+
+        if (root.executionRunning) {
+            closeEvent.accepted = false
+            statusLabel.text = "Cancel execution before closing"
+            return
+        }
+
+        root.ensureWorkflowTabs()
+        root.captureActiveWorkflowTab()
+        if (root.hasDirtyWorkflowTabs()) {
+            closeEvent.accepted = false
+            closeUnsavedDialog.open()
+        }
+    }
 
     header: ToolBar {
         RowLayout {
@@ -227,6 +794,67 @@ ApplicationWindow {
                 color: root.workflowDirty() ? "#ffffff" : "#aaaaaa"
                 font.pixelSize: 11
                 Layout.rightMargin: 12
+            }
+
+            Flickable {
+                id: workflowTabStrip
+
+                Layout.preferredWidth: Math.min(420, root.width * 0.34)
+                Layout.preferredHeight: 32
+                clip: true
+                contentWidth: workflowTabRow.implicitWidth
+                contentHeight: height
+                boundsBehavior: Flickable.StopAtBounds
+
+                Row {
+                    id: workflowTabRow
+
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 4
+
+                    Repeater {
+                        model: root.workflowTabs
+
+                        delegate: Rectangle {
+                            id: workflowTabItem
+
+                            required property var modelData
+
+                            property bool tabActive: workflowTabItem.modelData.id === root.activeWorkflowTabId
+                            property bool tabDirty: root.workflowTabDirty(workflowTabItem.modelData)
+
+                            width: Math.max(96, Math.min(180, tabTitle.implicitWidth + 24))
+                            height: 26
+                            radius: 4
+                            color: workflowTabItem.tabActive ? "#3a3a3a" : (tabMouse.containsMouse ? "#303030" : "#252526")
+                            border.color: workflowTabItem.tabActive ? "#5a5a5a" : "#3a3a3a"
+
+                            Text {
+                                id: tabTitle
+
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                text: root.workflowTabTitle(workflowTabItem.modelData)
+                                      + (workflowTabItem.tabDirty ? " *" : "")
+                                color: workflowTabItem.tabActive ? "#ffffff" : "#bbbbbb"
+                                font.pixelSize: 11
+                                elide: Text.ElideRight
+                            }
+
+                            MouseArea {
+                                id: tabMouse
+
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                enabled: !root.executionRunning
+                                onClicked: root.switchWorkflowTab(workflowTabItem.modelData.id)
+                            }
+                        }
+                    }
+                }
             }
 
             Button {
@@ -263,9 +891,15 @@ ApplicationWindow {
                     if (root.executionRunning) {
                         root.graphExecutor.cancelExecution()
                     } else {
-                        root.graphExecutor.executeGraph()
+                        root.runCurrentWorkflow()
                     }
                 }
+            }
+
+            Button {
+                text: "Enqueue"
+                enabled: !root.executionRunning
+                onClicked: root.enqueueCurrentWorkflow(false)
             }
 
             Button {
@@ -320,7 +954,7 @@ ApplicationWindow {
 
                 ListView {
                     Layout.fillWidth: true
-                    Layout.fillHeight: true
+                    Layout.preferredHeight: 132
                     model: ["Assets", "Workflows", "Queue", "History"]
                     clip: true
 
@@ -332,21 +966,289 @@ ApplicationWindow {
                         width: ListView.view ? ListView.view.width : 0
                         height: 32
                         radius: 4
-                        color: workspaceMouse.containsMouse ? "#333333" : "transparent"
+                        color: root.activeWorkspaceSection === workspaceRow.modelData
+                               ? "#3a3a3a"
+                               : (workspaceMouse.containsMouse ? "#333333" : "transparent")
 
                         Label {
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.left: parent.left
                             anchors.leftMargin: 8
                             text: workspaceRow.modelData
-                            color: "#aaaaaa"
+                            color: root.activeWorkspaceSection === workspaceRow.modelData ? "#ffffff" : "#aaaaaa"
                         }
 
                         MouseArea {
                             id: workspaceMouse
                             anchors.fill: parent
                             hoverEnabled: true
+                            onClicked: root.activeWorkspaceSection = workspaceRow.modelData
                         }
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 1
+                    color: "#3e3e3e"
+                }
+
+                Loader {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    sourceComponent: {
+                        switch (root.activeWorkspaceSection) {
+                        case "Queue": return queuePanelComponent
+                        case "History": return historyPanelComponent
+                        case "Workflows": return workflowsPanelComponent
+                        default: return assetsPanelComponent
+                        }
+                    }
+                }
+            }
+
+            Component {
+                id: assetsPanelComponent
+
+                Rectangle {
+                    color: "transparent"
+
+                    Text {
+                        anchors.fill: parent
+                        text: "Assets panel is reserved for generated images, input media, and model assets."
+                        color: "#777777"
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+
+            Component {
+                id: workflowsPanelComponent
+
+                Rectangle {
+                    color: "transparent"
+
+                    Text {
+                        anchors.fill: parent
+                        text: "Workflow browser will live here after multi-document and project-library support are ready."
+                        color: "#777777"
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+
+            Component {
+                id: queuePanelComponent
+
+                ColumnLayout {
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Button {
+                            text: "Add"
+                            enabled: !root.executionRunning
+                            Layout.fillWidth: true
+                            onClicked: root.enqueueCurrentWorkflow(false)
+                        }
+
+                        Button {
+                            text: "Start"
+                            enabled: !root.executionRunning && root.executionQueue.length > 0
+                            Layout.fillWidth: true
+                            onClicked: root.processNextQueueItem()
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Label {
+                            text: root.executionQueue.length + " pending"
+                            color: "#aaaaaa"
+                            font.pixelSize: 11
+                            Layout.fillWidth: true
+                        }
+
+                        Button {
+                            text: "Clear"
+                            enabled: root.executionQueue.length > 0
+                            onClicked: root.clearExecutionQueue()
+                        }
+                    }
+
+                    ListView {
+                        id: queueList
+
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        model: root.executionQueue
+                        clip: true
+
+                        delegate: Rectangle {
+                            id: queueRow
+
+                            required property var modelData
+
+                            width: queueList.width
+                            height: 72
+                            radius: 4
+                            color: "#2d2d2d"
+                            border.color: "#3e3e3e"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                spacing: 3
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+
+                                    Label {
+                                        text: queueRow.modelData.title
+                                        color: "#ffffff"
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+
+                                    Button {
+                                        text: "x"
+                                        enabled: !root.executionRunning
+                                        implicitWidth: 24
+                                        implicitHeight: 22
+                                        onClicked: root.removeQueueItem(queueRow.modelData.id)
+                                    }
+                                }
+
+                                Label {
+                                    text: queueRow.modelData.nodeCount + " nodes, "
+                                          + queueRow.modelData.connectionCount + " links"
+                                    color: "#aaaaaa"
+                                    font.pixelSize: 10
+                                }
+
+                                Label {
+                                    text: "Queued " + queueRow.modelData.createdAt
+                                    color: "#777777"
+                                    font.pixelSize: 10
+                                }
+                            }
+                        }
+
+                        ScrollBar.vertical: ScrollBar {}
+                    }
+                }
+            }
+
+            Component {
+                id: historyPanelComponent
+
+                ColumnLayout {
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Label {
+                            text: root.executionHistory.length + " runs"
+                            color: "#aaaaaa"
+                            font.pixelSize: 11
+                            Layout.fillWidth: true
+                        }
+
+                        Button {
+                            text: "Clear"
+                            enabled: root.executionHistory.length > 0
+                            onClicked: root.executionHistory = []
+                        }
+                    }
+
+                    ListView {
+                        id: historyList
+
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        model: root.executionHistory
+                        clip: true
+
+                        delegate: Rectangle {
+                            id: historyRow
+
+                            required property var modelData
+
+                            width: historyList.width
+                            height: 92
+                            radius: 4
+                            color: "#2d2d2d"
+                            border.color: "#3e3e3e"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                spacing: 3
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+
+                                    Label {
+                                        text: historyRow.modelData.status
+                                        color: root.statusColor(historyRow.modelData.status)
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                    }
+
+                                    Label {
+                                        text: historyRow.modelData.completedAt
+                                        color: "#777777"
+                                        font.pixelSize: 10
+                                        Layout.fillWidth: true
+                                    }
+
+                                    Button {
+                                        text: "Run"
+                                        enabled: !root.executionRunning
+                                        implicitHeight: 22
+                                        onClicked: root.rerunHistoryItem(historyRow.modelData)
+                                    }
+                                }
+
+                                Label {
+                                    text: historyRow.modelData.title
+                                    color: "#ffffff"
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+
+                                Label {
+                                    text: historyRow.modelData.nodesRun + " run nodes, "
+                                          + historyRow.modelData.durationText
+                                          + ", " + historyRow.modelData.diagnosticCount + " diagnostics"
+                                    color: "#aaaaaa"
+                                    font.pixelSize: 10
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+
+                                Label {
+                                    text: historyRow.modelData.message
+                                    visible: historyRow.modelData.message !== ""
+                                    color: "#888888"
+                                    font.pixelSize: 10
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+                        }
+
+                        ScrollBar.vertical: ScrollBar {}
                     }
                 }
             }
@@ -845,6 +1747,7 @@ ApplicationWindow {
                         nodeModel: root.nodeModel
                         connectionModel: root.connectionModel
                         graphExecutor: root.graphExecutor
+                        previewDocumentId: root.activeWorkflowDocumentId()
                         selected: canvas.selectedNodeId === nodeDelegate.model.nodeId
 
                         onNodeClicked: function(id) {
@@ -912,6 +1815,18 @@ ApplicationWindow {
                 id: nodePropertyPanel
 
                 property var nodeData: root.selectedNodeData
+                readonly property string nodeTitle: nodePropertyPanel.nodeData
+                        && nodePropertyPanel.nodeData.title !== undefined
+                        ? String(nodePropertyPanel.nodeData.title)
+                        : ""
+                readonly property string nodeTypeName: nodePropertyPanel.nodeData
+                        && nodePropertyPanel.nodeData.nodeType !== undefined
+                        ? String(nodePropertyPanel.nodeData.nodeType)
+                        : ""
+                readonly property var nodeParams: nodePropertyPanel.nodeData
+                        && nodePropertyPanel.nodeData.params !== undefined
+                        ? nodePropertyPanel.nodeData.params
+                        : []
 
                 color: "#2d2d2d"
                 border.color: "#3e3e3e"
@@ -922,14 +1837,14 @@ ApplicationWindow {
                     spacing: 6
 
                     Label {
-                        text: nodePropertyPanel.nodeData ? nodePropertyPanel.nodeData.title : ""
+                        text: nodePropertyPanel.nodeTitle
                         color: "#ffffff"
                         font.bold: true
                         font.pixelSize: 14
                     }
 
                     Label {
-                        text: "Type: " + (nodePropertyPanel.nodeData ? nodePropertyPanel.nodeData.nodeType : "")
+                        text: "Type: " + nodePropertyPanel.nodeTypeName
                         color: "#aaaaaa"
                         font.pixelSize: 11
                     }
@@ -957,7 +1872,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
-                        model: nodePropertyPanel.nodeData ? nodePropertyPanel.nodeData.params : []
+                        model: nodePropertyPanel.nodeParams
 
                         delegate: ParamEditor {
                             id: paramRow
@@ -991,7 +1906,20 @@ ApplicationWindow {
         defaultSuffix: "json"
 
         onAccepted: {
-            root.saveWorkflowTo(selectedFile)
+            const saved = root.saveWorkflowTo(selectedFile)
+            if (saved && root.runPendingSnapshotAfterSave) {
+                root.runPendingSnapshotAfterSave = false
+                Qt.callLater(root.continuePendingSnapshotRun)
+            } else if (!saved && root.runPendingSnapshotAfterSave) {
+                root.requeuePendingSnapshotRun()
+            }
+        }
+
+        onRejected: {
+            if (root.runPendingSnapshotAfterSave) {
+                root.requeuePendingSnapshotRun()
+                statusLabel.text = "Save canceled"
+            }
         }
     }
 
@@ -1006,7 +1934,62 @@ ApplicationWindow {
         }
     }
 
+    Dialog {
+        id: snapshotConflictDialog
+
+        title: "Unsaved Workflow"
+        anchors.centerIn: parent
+        width: Math.min(root.width - 80, 460)
+        modal: true
+        closePolicy: Popup.NoAutoClose
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            Label {
+                Layout.fillWidth: true
+                text: "The current workflow has unsaved changes."
+                color: "#ffffff"
+                font.bold: true
+                wrapMode: Text.Wrap
+            }
+
+            Label {
+                Layout.fillWidth: true
+                text: "Save it before loading the queued snapshot, discard the current changes and run, or cancel this queued run."
+                color: "#bbbbbb"
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Button {
+                    text: "Save"
+                    Layout.fillWidth: true
+                    onClicked: root.saveAndRunPendingSnapshot()
+                }
+
+                Button {
+                    text: "Discard and Run"
+                    Layout.fillWidth: true
+                    onClicked: root.discardAndRunPendingSnapshot()
+                }
+
+                Button {
+                    text: "Cancel"
+                    Layout.fillWidth: true
+                    onClicked: root.cancelPendingSnapshotRun()
+                }
+            }
+        }
+    }
+
     Component.onCompleted: {
+        root.ensureWorkflowTabs()
+        root.syncRuntimeDocumentId()
         root.refreshSchemaDiagnostics()
         if (root.diagnosticCount > 0) {
             statusLabel.text = "Diagnostics available: " + root.diagnosticCount
@@ -1022,6 +2005,9 @@ ApplicationWindow {
 
         function onExecutionStarted() {
             root.executionRunning = true
+            if (!root.activeExecutionItem) {
+                root.prepareExecution(root.buildExecutionItem("Run"))
+            }
             root.suppressNextExecutionError = false
             root.clearRuntimeDiagnostics()
             statusLabel.text = "Executing workflow..."
@@ -1031,6 +2017,7 @@ ApplicationWindow {
             root.suppressNextExecutionError = true
             root.setRuntimeDiagnostics("Validation", issues)
             statusLabel.text = "Validation failed. Issues: " + issues.length
+            root.recordExecutionResult("failed", "Validation failed. Issues: " + issues.length, 0)
             root.openDiagnostics("Validation Issues")
         }
 
@@ -1042,17 +2029,20 @@ ApplicationWindow {
             }
             root.setExecutionDiagnostic(errorMsg)
             statusLabel.text = "Execution failed"
+            root.recordExecutionResult("failed", errorMsg, 0)
             root.openDiagnostics("Execution Error")
         }
 
         function onExecutionFinished(order) {
             root.executionRunning = false
             statusLabel.text = "Executed successfully. Nodes run: " + order.length
+            root.recordExecutionResult("succeeded", "Executed successfully", order.length)
         }
 
         function onExecutionCanceled() {
             root.executionRunning = false
             statusLabel.text = "Execution canceled"
+            root.recordExecutionResult("canceled", "Execution canceled", 0)
         }
 
         function onRuntimeDiagnostic(diagnostic) {
@@ -1200,6 +2190,59 @@ ApplicationWindow {
                 }
 
                 ScrollBar.vertical: ScrollBar {}
+            }
+        }
+    }
+
+    Dialog {
+        id: closeUnsavedDialog
+
+        title: "Unsaved Workflows"
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(root.width - 80, 440)
+        standardButtons: Dialog.NoButton
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            Label {
+                Layout.fillWidth: true
+                text: root.dirtyWorkflowSummary()
+                color: "#dddddd"
+                wrapMode: Text.Wrap
+            }
+
+            Label {
+                Layout.fillWidth: true
+                text: "Save the workflows you want to keep, or discard changes and quit."
+                color: "#999999"
+                font.pixelSize: 11
+                wrapMode: Text.Wrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+
+                Item {
+                    Layout.fillWidth: true
+                }
+
+                Button {
+                    text: "Cancel"
+                    onClicked: closeUnsavedDialog.close()
+                }
+
+                Button {
+                    text: "Discard and Quit"
+                    palette.button: "#7a3030"
+                    palette.buttonText: "#ffffff"
+                    onClicked: {
+                        root.allowCloseWithoutPrompt = true
+                        closeUnsavedDialog.close()
+                        root.close()
+                    }
+                }
             }
         }
     }

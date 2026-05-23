@@ -3,6 +3,7 @@
 #include "datatyperegistry.h"
 #include "localcppbackend.h"
 #include "nodeexecutionbackend.h"
+#include "previewimageprovider.h"
 #include "pythonbackendsession.h"
 #include "runtimecontract.h"
 #include "workspacepaths.h"
@@ -19,6 +20,8 @@
 #include <QVariantMap>
 
 #include <utility>
+
+extern PreviewImageProvider *g_imageProvider;
 
 namespace {
 
@@ -109,18 +112,46 @@ QString hashJson(const QJsonObject &object)
                                    .toHex());
 }
 
+void refreshPreview(const QString &documentId,
+                    const NodeData &node,
+                    const RuntimeValueList &outputValues,
+                    const RuntimeValueList &inputValues = RuntimeValueList())
+{
+    if (!node.runtime.value("preview").toBool() || !g_imageProvider) {
+        return;
+    }
+
+    for (const RuntimeValue &value : outputValues) {
+        const QImage image = value.imageValue();
+        if (!image.isNull()) {
+            g_imageProvider->setImage(documentId, node.id, image);
+            return;
+        }
+    }
+
+    for (const RuntimeValue &value : inputValues) {
+        const QImage image = value.imageValue();
+        if (!image.isNull()) {
+            g_imageProvider->setImage(documentId, node.id, image);
+            return;
+        }
+    }
+}
+
 } // namespace
 
 LocalExecutionWorker::LocalExecutionWorker(const ExecutionPlan &plan,
                                            std::shared_ptr<std::atomic_bool> cancelFlag,
                                            ExecutionCache *cache,
                                            PythonBackendSession *pythonSession,
+                                           const QString &documentId,
                                            QObject *parent)
     : QObject(parent)
     , m_plan(plan)
     , m_cancelFlag(std::move(cancelFlag))
     , m_cache(cache)
     , m_pythonSession(pythonSession)
+    , m_documentId(documentId.trimmed().isEmpty() ? QStringLiteral("tab_default") : documentId.trimmed())
 {
 }
 
@@ -225,7 +256,8 @@ void LocalExecutionWorker::run()
                     const QString busKey = QString("%1_OUT_%2").arg(nodeId).arg(i);
                     m_dataBus.setValue(busKey, cacheEntry.values[i], cacheEntry.outputSignatures[i]);
                 }
-                emit nodePreviewUpdated(nodeId);
+                refreshPreview(m_documentId, node, cacheEntry.values);
+                emit nodePreviewUpdated(m_documentId, nodeId);
                 emitCacheDiagnostic("cache_hit", node, QString("Cache hit: %1").arg(node.title));
                 setWorkerNodeState(nodeId, "cached", "Reused cached result");
                 continue;
@@ -293,7 +325,8 @@ void LocalExecutionWorker::run()
             m_cache->store(cacheKey, {checkedOutputs, outputSignatures});
         }
 
-        emit nodePreviewUpdated(nodeId);
+        refreshPreview(m_documentId, node, checkedOutputs, inData);
+        emit nodePreviewUpdated(m_documentId, nodeId);
         setWorkerNodeState(nodeId, "success");
     }
 
@@ -355,7 +388,6 @@ QString LocalExecutionWorker::cacheKeyForNode(const NodeData &node, const QStrin
     }
 
     QJsonObject keyObject;
-    keyObject["nodeId"] = node.id;
     keyObject["nodeType"] = node.type;
     keyObject["backend"] = RuntimeContract::backendId(node);
     keyObject["executor"] = RuntimeContract::executorId(node);

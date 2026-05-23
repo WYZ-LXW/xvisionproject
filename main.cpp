@@ -7,6 +7,9 @@
 #include <QFile>
 #include <QDebug>
 #include <QDirIterator>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcessEnvironment>
 #include <QVariantMap>
 
 #include "cameracontrol.h"
@@ -22,13 +25,57 @@
 // Shared preview provider used by local C++ executors.
 PreviewImageProvider *g_imageProvider = nullptr;
 
+#ifndef SIZ_PROJECT_SOURCE_DIR
+#define SIZ_PROJECT_SOURCE_DIR ""
+#endif
+
+namespace {
+
+QString projectRoot()
+{
+    const QString configuredRoot = QStringLiteral(SIZ_PROJECT_SOURCE_DIR);
+    return configuredRoot.isEmpty() ? QDir::currentPath() : configuredRoot;
+}
+
+int boundedMsaaSamples(int samples)
+{
+    return qBound(0, samples, 16);
+}
+
+int configuredMsaaSamples()
+{
+    constexpr int DefaultMsaaSamples = 4;
+
+    bool ok = false;
+    const QString envValue = QProcessEnvironment::systemEnvironment().value("SIZ_MSAA_SAMPLES").trimmed();
+    if (!envValue.isEmpty()) {
+        const int samples = envValue.toInt(&ok);
+        if (ok) {
+            return boundedMsaaSamples(samples);
+        }
+    }
+
+    QFile configFile(QDir(projectRoot()).filePath("settings/runtime.json"));
+    if (configFile.open(QIODevice::ReadOnly)) {
+        const QJsonDocument document = QJsonDocument::fromJson(configFile.readAll());
+        const QJsonObject ui = document.object().value("ui").toObject();
+        if (ui.contains("msaaSamples")) {
+            const int samples = ui.value("msaaSamples").toInt(DefaultMsaaSamples);
+            return boundedMsaaSamples(samples);
+        }
+    }
+
+    return DefaultMsaaSamples;
+}
+
+} // namespace
+
 
 int main(int argc, char *argv[])
 {
-    // 【新增】必须在 QGuiApplication 实例化之前设置！
-    // 强制开启全局 8x 多重采样抗锯齿 (MSAA)，彻底解决线条和节点边缘放大后的锯齿问题
+    // Must be configured before QGuiApplication is created.
     QSurfaceFormat format;
-    format.setSamples(8);
+    format.setSamples(configuredMsaaSamples());
     QSurfaceFormat::setDefaultFormat(format);
 
     QGuiApplication app(argc, argv);
@@ -38,31 +85,32 @@ int main(int argc, char *argv[])
     QQuickStyle::setStyle("Fusion");
 
 
-    QQmlApplicationEngine engine;
-
     auto *cameraS = new CameraControl(&app);
-    engine.rootContext()->setContextProperty("cameraS", cameraS);
 
     DataTypeRegistry cppDataTypeRegistry;
-    engine.rootContext()->setContextProperty("CppDataTypeRegistry", &cppDataTypeRegistry);
 
     NodeSchemaRegistry cppNodeRegistry;
-    engine.rootContext()->setContextProperty("CppNodeRegistry", &cppNodeRegistry);
 
     // 【新增】：实例化 C++ 数据模型，并暴露给 QML
     NodeModel cppNodeModel(&cppNodeRegistry);
-    engine.rootContext()->setContextProperty("CppNodeModel", &cppNodeModel);
 
     // 【新增】：实例化连线模型并暴露给 QML
     ConnectionModel cppConnectionModel;
-    engine.rootContext()->setContextProperty("CppConnectionModel", &cppConnectionModel);
 
     // 【新增】：实例化工作流管理器并暴露给 QML
     WorkflowManager cppWorkflowManager(&cppNodeModel, &cppConnectionModel);
-    engine.rootContext()->setContextProperty("CppWorkflowManager", &cppWorkflowManager);
 
     // 【新增】：实例化执行引擎并暴露给 QML
     GraphExecutor cppGraphExecutor(&cppNodeModel, &cppConnectionModel);
+
+    QQmlApplicationEngine engine;
+
+    engine.rootContext()->setContextProperty("cameraS", cameraS);
+    engine.rootContext()->setContextProperty("CppDataTypeRegistry", &cppDataTypeRegistry);
+    engine.rootContext()->setContextProperty("CppNodeRegistry", &cppNodeRegistry);
+    engine.rootContext()->setContextProperty("CppNodeModel", &cppNodeModel);
+    engine.rootContext()->setContextProperty("CppConnectionModel", &cppConnectionModel);
+    engine.rootContext()->setContextProperty("CppWorkflowManager", &cppWorkflowManager);
     engine.rootContext()->setContextProperty("CppGraphExecutor", &cppGraphExecutor);
 
     engine.setInitialProperties({

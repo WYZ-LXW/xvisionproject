@@ -19,6 +19,7 @@
 class LocalCppRuntime : public GraphRuntime
 {
     Q_OBJECT
+    Q_PROPERTY(QString documentId READ documentId WRITE setDocumentId NOTIFY documentIdChanged)
 public:
     explicit LocalCppRuntime(NodeModel *nodeModel, ConnectionModel *connModel, QObject *parent = nullptr);
     ~LocalCppRuntime() override;
@@ -26,8 +27,14 @@ public:
     void executeGraph() override;
     void cancelExecution() override;
     bool isRunning() const override;
+    QString documentId() const;
+    void setDocumentId(const QString &documentId);
+    Q_INVOKABLE bool hasPreviewImage(const QString &documentId, const QString &nodeId) const;
     Q_INVOKABLE void clearExecutionCache();
     Q_INVOKABLE void restartPythonBackend();
+
+signals:
+    void documentIdChanged();
 
 private slots:
     void handleWorkerFinished(const QStringList &executionOrder);
@@ -51,6 +58,7 @@ private:
     QPointer<QThread> m_pythonBackendThread;
     QPointer<PythonBackendSession> m_pythonBackendSession;
     std::shared_ptr<std::atomic_bool> m_cancelFlag;
+    QString m_documentId = QStringLiteral("tab_default");
     bool m_running = false;
 };
 

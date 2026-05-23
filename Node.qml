@@ -19,6 +19,7 @@ Rectangle {
     property var nodeModel: null
     property var connectionModel: null
     property var graphExecutor: null
+    property string previewDocumentId: "tab_default"
     property bool selected: false
     property string executionState: "idle"
     property string executionMessage: ""
@@ -366,9 +367,11 @@ Rectangle {
             Connections {
                 target: nodeRoot.graphExecutor
 
-                function onNodePreviewUpdated(updatedNodeId) {
-                    if (updatedNodeId === nodeRoot.nodeId && nodeRoot.previewEnabled) {
-                        previewImage.source = "image://workflow/" + nodeRoot.nodeId + "?t=" + Date.now()
+                function onNodePreviewUpdated(updatedDocumentId, updatedNodeId) {
+                    if (updatedDocumentId === nodeRoot.previewDocumentId
+                            && updatedNodeId === nodeRoot.nodeId
+                            && nodeRoot.previewEnabled) {
+                        nodeRoot.refreshPreviewSource()
                     }
                 }
             }
@@ -385,6 +388,7 @@ Rectangle {
             items[nodeRoot.nodeId] = nodeRoot
             nodeRoot.canvasContext.nodeUIItems = items
         }
+        nodeRoot.refreshPreviewSource()
     }
 
     Component.onDestruction: {
@@ -412,4 +416,25 @@ Rectangle {
             nodeRoot.nodeModel.updateNodeParam(nodeRoot.nodeId, paramName, value)
         }
     }
+
+    function refreshPreviewSource() {
+        if (!nodeRoot.previewEnabled || nodeRoot.nodeId === "") {
+            previewImage.source = ""
+            return
+        }
+
+        if (!nodeRoot.graphExecutor
+                || !nodeRoot.graphExecutor.hasPreviewImage(nodeRoot.previewDocumentId, nodeRoot.nodeId)) {
+            previewImage.source = ""
+            return
+        }
+
+        previewImage.source = "image://workflow/"
+                + nodeRoot.previewDocumentId + "/" + nodeRoot.nodeId
+                + "?t=" + Date.now()
+    }
+
+    onNodeIdChanged: nodeRoot.refreshPreviewSource()
+    onPreviewDocumentIdChanged: nodeRoot.refreshPreviewSource()
+    onPreviewEnabledChanged: nodeRoot.refreshPreviewSource()
 }
