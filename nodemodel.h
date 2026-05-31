@@ -16,8 +16,8 @@ struct NodeData {
     QString id;
     QString type;
     QString title;
-    qreal x;
-    qreal y;
+    qreal x = 0.0;
+    qreal y = 0.0;
     QVariantList inputs;
     QVariantList outputs;
     QVariantList params;

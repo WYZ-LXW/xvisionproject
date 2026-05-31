@@ -119,7 +119,8 @@ RuntimeResult PythonBackendClient::execute(const NodeData &node, const RuntimeVa
         QJsonParseError parseError;
         const QJsonDocument responseDoc = QJsonDocument::fromJson(line, &parseError);
         if (parseError.error != QJsonParseError::NoError || !responseDoc.isObject()) {
-            return RuntimeResult::failure(QString("Invalid Python backend response: %1").arg(parseError.errorString()));
+            recordStdoutNoise(line);
+            continue;
         }
 
         const QVariantMap response = responseDoc.object().toVariantMap();
@@ -133,6 +134,129 @@ RuntimeResult PythonBackendClient::execute(const NodeData &node, const RuntimeVa
     }
 
     return RuntimeResult::failure(errorMessage);
+}
+
+bool PythonBackendClient::freeMemory(QString *errorMessage)
+{
+    if (m_process.state() == QProcess::NotRunning) {
+        return true;
+    }
+
+    const QString requestId = QString("req_%1").arg(++m_requestCounter);
+    QVariantMap request;
+    request["id"] = requestId;
+    request["method"] = "free_memory";
+    request["unload_models"] = true;
+    request["free_memory"] = true;
+
+    const QByteArray payload = QJsonDocument(QJsonObject::fromVariantMap(request)).toJson(QJsonDocument::Compact) + '\n';
+    if (m_process.write(payload) != payload.size() || !m_process.waitForBytesWritten(5000)) {
+        if (errorMessage) {
+            *errorMessage = QString("Failed to write free-memory request to Python backend: %1").arg(m_process.errorString());
+        }
+        return false;
+    }
+
+    QString localError;
+    QByteArray line;
+    while (readResponseLine(&line, &localError)) {
+        QJsonParseError parseError;
+        const QJsonDocument responseDoc = QJsonDocument::fromJson(line, &parseError);
+        if (parseError.error != QJsonParseError::NoError || !responseDoc.isObject()) {
+            recordStdoutNoise(line);
+            continue;
+        }
+
+        const QVariantMap response = responseDoc.object().toVariantMap();
+        if (handleBackendEvent(response)) {
+            continue;
+        }
+        if (response.value("id").toString() != requestId) {
+            continue;
+        }
+        if (!response.value("ok").toBool()) {
+            if (errorMessage) {
+                const QString message = response.value("error").toString();
+                *errorMessage = message.isEmpty() ? QStringLiteral("Python backend rejected the free-memory request.") : message;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    if (errorMessage) {
+        *errorMessage = localError;
+    }
+    return false;
+}
+
+QVariantMap PythonBackendClient::runtimeStatus(QString *errorMessage)
+{
+    QVariantMap idleStatus;
+    idleStatus["backendStarted"] = false;
+    if (!isStarted()) {
+        return idleStatus;
+    }
+
+    const QString requestId = QString("req_%1").arg(++m_requestCounter);
+    QVariantMap request;
+    request["id"] = requestId;
+    request["method"] = "runtime_status";
+
+    const QByteArray payload = QJsonDocument(QJsonObject::fromVariantMap(request)).toJson(QJsonDocument::Compact) + '\n';
+    if (m_process.write(payload) != payload.size() || !m_process.waitForBytesWritten(5000)) {
+        if (errorMessage) {
+            *errorMessage = QString("Failed to write status request to Python backend: %1").arg(m_process.errorString());
+        }
+        return {};
+    }
+
+    QString localError;
+    QByteArray line;
+    while (readResponseLine(&line, &localError)) {
+        QJsonParseError parseError;
+        const QJsonDocument responseDoc = QJsonDocument::fromJson(line, &parseError);
+        if (parseError.error != QJsonParseError::NoError || !responseDoc.isObject()) {
+            recordStdoutNoise(line);
+            continue;
+        }
+
+        const QVariantMap response = responseDoc.object().toVariantMap();
+        if (handleBackendEvent(response)) {
+            continue;
+        }
+        if (response.value("id").toString() != requestId) {
+            continue;
+        }
+        if (!response.value("ok").toBool()) {
+            if (errorMessage) {
+                const QString message = response.value("error").toString();
+                *errorMessage = message.isEmpty() ? QStringLiteral("Python backend rejected the status request.") : message;
+            }
+            return {};
+        }
+
+        QVariantMap status;
+        status["backendStarted"] = true;
+        status["backendPid"] = static_cast<qlonglong>(m_process.processId());
+        const QVariantList values = response.value("values").toList();
+        if (!values.isEmpty()) {
+            const QVariantMap valueMap = values.first().toMap();
+            const QVariant payload = valueMap.value("payload");
+            if (payload.canConvert<QVariantMap>()) {
+                const QVariantMap payloadMap = payload.toMap();
+                for (auto it = payloadMap.cbegin(); it != payloadMap.cend(); ++it) {
+                    status.insert(it.key(), it.value());
+                }
+            }
+        }
+        return status;
+    }
+
+    if (errorMessage) {
+        *errorMessage = localError;
+    }
+    return {};
 }
 
 QString PythonBackendClient::pythonExecutable(QString *source) const
@@ -181,6 +305,7 @@ bool PythonBackendClient::ensureStarted(QString *errorMessage)
     }
 
     m_stdoutBuffer.clear();
+    m_stderrBuffer.clear();
     QStringList arguments;
     arguments << QStringLiteral("-u") << scriptPath;
     QString executableSource;
@@ -193,6 +318,11 @@ bool PythonBackendClient::ensureStarted(QString *errorMessage)
     }
 
     return true;
+}
+
+bool PythonBackendClient::isStarted() const
+{
+    return m_process.state() != QProcess::NotRunning;
 }
 
 QVariantMap PythonBackendClient::nodeToProtocolMap(const NodeData &node) const
@@ -310,6 +440,8 @@ bool PythonBackendClient::readResponseLine(QByteArray *line, QString *errorMessa
     }
 
     while (m_responseTimeoutMs <= 0 || timer.elapsed() < m_responseTimeoutMs) {
+        drainProcessOutput();
+
         if (m_cancelFlag && m_cancelFlag->load()) {
             stopProcess();
             *errorMessage = "Python backend execution canceled.";
@@ -324,17 +456,25 @@ bool PythonBackendClient::readResponseLine(QByteArray *line, QString *errorMessa
         }
 
         if (m_process.state() == QProcess::NotRunning) {
-            const QString stderrText = QString::fromUtf8(m_process.readAllStandardError()).trimmed();
-            *errorMessage = stderrText.isEmpty()
-                ? QString("Python backend stopped unexpectedly: %1").arg(m_process.errorString())
-                : stderrText;
+            drainProcessOutput();
+            const QString stderrText = stderrTail().trimmed();
+            const QString exitStatus = m_process.exitStatus() == QProcess::CrashExit
+                ? QStringLiteral("crash")
+                : QStringLiteral("normal");
+            QString message = QString("Python backend stopped unexpectedly (exitCode=%1, exitStatus=%2, processError=%3).")
+                                  .arg(m_process.exitCode())
+                                  .arg(exitStatus, m_process.errorString());
+            if (!stderrText.isEmpty()) {
+                message += QStringLiteral("\nStderr tail:\n") + stderrText;
+            }
+            *errorMessage = message;
             return false;
         }
 
         if (!m_process.waitForReadyRead(1000)) {
             continue;
         }
-        m_stdoutBuffer += m_process.readAllStandardOutput();
+        drainProcessOutput();
     }
 
     stopProcess();
@@ -356,16 +496,54 @@ bool PythonBackendClient::handleBackendEvent(const QVariantMap &event)
     return true;
 }
 
+void PythonBackendClient::drainProcessOutput()
+{
+    m_stdoutBuffer += m_process.readAllStandardOutput();
+    const QByteArray stderrBytes = m_process.readAllStandardError();
+    if (stderrBytes.isEmpty()) {
+        return;
+    }
+
+    m_stderrBuffer += stderrBytes;
+    constexpr int maxStderrBytes = 128 * 1024;
+    if (m_stderrBuffer.size() > maxStderrBytes) {
+        m_stderrBuffer.remove(0, m_stderrBuffer.size() - maxStderrBytes);
+    }
+}
+
+void PythonBackendClient::recordStdoutNoise(const QByteArray &line)
+{
+    if (line.trimmed().isEmpty()) {
+        return;
+    }
+
+    m_stderrBuffer += "Non-JSON stdout from Python backend: ";
+    m_stderrBuffer += line.left(4096);
+    m_stderrBuffer += '\n';
+
+    constexpr int maxStderrBytes = 128 * 1024;
+    if (m_stderrBuffer.size() > maxStderrBytes) {
+        m_stderrBuffer.remove(0, m_stderrBuffer.size() - maxStderrBytes);
+    }
+}
+
+QString PythonBackendClient::stderrTail() const
+{
+    return QString::fromUtf8(m_stderrBuffer);
+}
+
 void PythonBackendClient::stopProcess()
 {
     if (m_process.state() == QProcess::NotRunning) {
         return;
     }
 
+    drainProcessOutput();
     m_process.closeWriteChannel();
     if (!m_process.waitForFinished(1000)) {
         m_process.kill();
         m_process.waitForFinished(1000);
     }
+    drainProcessOutput();
 }
 

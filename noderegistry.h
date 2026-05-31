@@ -1,6 +1,8 @@
 #ifndef NODEREGISTRY_H
 #define NODEREGISTRY_H
 
+#include "pluginregistry.h"
+
 #include <QHash>
 #include <QList>
 #include <QObject>
@@ -8,10 +10,22 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+struct NodeSchemaSource {
+    QString id;
+    QString title;
+    QString version;
+    QString rootPath;
+    QString manifestPath;
+    bool builtIn = false;
+
+    QVariantMap toVariantMap() const;
+};
+
 struct NodeSchema {
     QString id;
     QString title;
     QString category;
+    NodeSchemaSource source;
     QVariantList inputs;
     QVariantList outputs;
     QVariantList params;
@@ -19,7 +33,7 @@ struct NodeSchema {
     QVariantMap raw;
 
     QVariantMap toVariantMap() const;
-    static NodeSchema fromVariantMap(const QVariantMap &map, const QString &category);
+    static NodeSchema fromVariantMap(const QVariantMap &map, const QString &category, const NodeSchemaSource &source);
 };
 
 struct NodeSchemaIssue {
@@ -49,6 +63,9 @@ public:
     Q_INVOKABLE QVariantMap getNodeDefinition(const QString &typeId) const;
     Q_INVOKABLE QVariantMap getNodeSchema(const QString &typeId) const;
     Q_INVOKABLE QVariantList getSchemaIssues() const;
+    Q_INVOKABLE QVariantList getSchemaSources() const;
+    Q_INVOKABLE QVariantList getPlugins() const;
+    Q_INVOKABLE QVariantList getPluginIssues() const;
     Q_INVOKABLE bool hasSchemaErrors() const;
 
     bool hasNodeDefinition(const QString &typeId) const;
@@ -57,7 +74,9 @@ public:
 
 private:
     void loadSources();
-    void loadJsonSource(const QString &path);
+    void loadBuiltInSources();
+    void loadPluginSources();
+    void loadJsonSource(const QString &path, const NodeSchemaSource &source);
     void registerSchema(const NodeSchema &schema);
     void validateLoadedSchemas();
     void validateSchema(const NodeSchema &schema);
@@ -71,7 +90,9 @@ private:
 
     QVariantList m_nodeTypeTree;
     QHash<QString, NodeSchema> m_schemas;
+    QList<NodeSchemaSource> m_sources;
     QList<NodeSchemaIssue> m_issues;
+    PluginRegistry m_pluginRegistry;
 };
 
 #endif // NODEREGISTRY_H

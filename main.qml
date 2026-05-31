@@ -10,14 +10,20 @@ ApplicationWindow {
 
     required property var nodeRegistry
     required property var dataTypeRegistry
+    required property var documentManager
+    required property var modelCatalog
+    required property var workflowTemplates
     required property var nodeModel
     required property var connectionModel
     required property var workflowManager
     required property var graphExecutor
 
     property bool executionRunning: root.graphExecutor ? root.graphExecutor.running : false
+    property bool anyExecutionRunning: root.documentManager ? root.documentManager.anyRuntimeRunning : root.executionRunning
     property var schemaDiagnostics: []
+    property var modelDiagnostics: []
     property var runtimeDiagnostics: []
+    property var backendStatuses: []
     property var diagnostics: []
     property var selectedNodeData: null
     property string diagnosticsTitle: "Diagnostics"
@@ -25,6 +31,15 @@ ApplicationWindow {
     property string activeWorkspaceSection: "Queue"
     property var executionQueue: []
     property var executionHistory: []
+    property string assetSearchText: ""
+    property string assetCategoryFilter: ""
+    property string pendingModelRootCategory: ""
+    property string workflowTemplateSearchText: ""
+    property string workflowTemplateCategoryFilter: ""
+    property var historyDiagnosticPreview: []
+    property string historyDiagnosticTitle: "Run Diagnostics"
+    property string lastFailedNodeId: ""
+    property string lastFailedNodeMessage: ""
     property int nextExecutionRequestId: 1
     property var activeExecutionItem: null
     property var activeExecutionStartedAt: null
@@ -33,19 +48,131 @@ ApplicationWindow {
     property string pendingSnapshotRunSource: ""
     property bool runPendingSnapshotAfterSave: false
     property string transientWorkflowSnapshot: ""
-    property var workflowTabs: []
-    property int activeWorkflowTabId: 0
-    property int nextWorkflowTabId: 1
     property bool allowCloseWithoutPrompt: false
+    property bool shutdownPrepared: false
+    property int pendingCloseTabId: 0
+    property bool pendingCloseAfterSave: false
 
     readonly property int diagnosticCount: root.diagnostics.length
-    readonly property bool diagnosticsHaveErrors: {
+    readonly property int diagnosticErrorCount: {
+        let count = 0
         for (let i = 0; i < root.diagnostics.length; ++i) {
             if ((root.diagnostics[i].severity || "error") === "error") {
-                return true
+                ++count
             }
         }
-        return false
+        return count
+    }
+    readonly property int diagnosticWarningCount: {
+        let count = 0
+        for (let i = 0; i < root.diagnostics.length; ++i) {
+            if ((root.diagnostics[i].severity || "error") === "warning") {
+                ++count
+            }
+        }
+        return count
+    }
+    readonly property int diagnosticInfoCount: Math.max(0, root.diagnosticCount - root.diagnosticErrorCount - root.diagnosticWarningCount)
+    readonly property bool diagnosticsHaveErrors: root.diagnosticErrorCount > 0
+
+    function diagnosticCategory(issue) {
+        const source = String(issue && issue.source ? issue.source : "").toLowerCase()
+        const code = String(issue && issue.code ? issue.code : "").toLowerCase()
+        const message = String(issue && issue.message ? issue.message : "").toLowerCase()
+        if (source === "schema") {
+            return "Schema"
+        }
+        if (code.indexOf("memory") >= 0
+                || code.indexOf("cuda") >= 0
+                || message.indexOf("out of memory") >= 0
+                || message.indexOf("page file") >= 0) {
+            return "Memory"
+        }
+        if (code.indexOf("dependency") >= 0
+                || message.indexOf("dependency") >= 0
+                || message.indexOf("package") >= 0
+                || message.indexOf("install") >= 0) {
+            return "Dependency"
+        }
+        if (code.indexOf("model") >= 0
+                || code.indexOf("checkpoint") >= 0
+                || code.indexOf("vae") >= 0
+                || code.indexOf("clip") >= 0
+                || code.indexOf("lora") >= 0
+                || code.indexOf("controlnet") >= 0
+                || code.indexOf("resource") >= 0) {
+            return "Model"
+        }
+        if (code.indexOf("mismatch") >= 0
+                || code.indexOf("connection") >= 0
+                || code.indexOf("port") >= 0
+                || code.indexOf("terminal") >= 0
+                || code.indexOf("input") >= 0) {
+            return "Graph"
+        }
+        if (code.indexOf("backend") >= 0
+                || code.indexOf("runtime") >= 0
+                || code.indexOf("cache") >= 0) {
+            return "Runtime"
+        }
+        return source === "" ? "General" : source.charAt(0).toUpperCase() + source.slice(1)
+    }
+
+    function diagnosticAction(issue) {
+        const code = String(issue && issue.code ? issue.code : "").toLowerCase()
+        const message = String(issue && issue.message ? issue.message : "").toLowerCase()
+        if (code === "flux_system_memory_guard") {
+            return "Use a lighter Flux workflow, close memory-heavy apps, or increase Windows page file before running."
+        }
+        if (code === "cuda_out_of_memory" || message.indexOf("out of memory") >= 0) {
+            return "Release backend memory, reduce image size/steps/batch, or use CPU/offload memory mode."
+        }
+        if (code.indexOf("auto_model_unresolved") >= 0 || code.indexOf("model_resource_missing") >= 0) {
+            return "Select an existing local model file or put a compatible model under the expected models folder."
+        }
+        if (code.indexOf("model_family_mismatch") >= 0 || code.indexOf("family_mismatch") >= 0) {
+            return "Keep SD and Flux loaders, encoders, LoRA, ControlNet, and sampler nodes in the same model family."
+        }
+        if (code.indexOf("controlnet_aux_dependency") >= 0) {
+            return "Install the optional preprocessor dependency and keep annotator weights in the configured aux folder."
+        }
+        if (code.indexOf("file_selector") >= 0) {
+            return "Choose a real local image file before running this workflow."
+        }
+        if (code.indexOf("port_type_mismatch") >= 0 || code.indexOf("missing_input") >= 0) {
+            return "Reconnect the node ports so every required input receives the expected data type."
+        }
+        return ""
+    }
+
+    function diagnosticSeverityColor(severity) {
+        if (severity === "error") {
+            return "#ff8f8f"
+        }
+        if (severity === "warning") {
+            return "#fbbf24"
+        }
+        return "#9ca3af"
+    }
+
+    function diagnosticRowColor(severity) {
+        if (severity === "error") {
+            return "#332020"
+        }
+        if (severity === "warning") {
+            return "#302f22"
+        }
+        return "#252a30"
+    }
+
+    function diagnosticBorderColor(severity) {
+        if (severity === "error") {
+            return "#7a3030"
+        }
+        if (severity === "warning") {
+            return "#6f6226"
+        }
+        return "#3f4a5a"
     }
 
     function normalizeDiagnostic(source, issue) {
@@ -67,12 +194,22 @@ ApplicationWindow {
             nodeId: issue && issue.nodeId ? issue.nodeId : "",
             nodeType: issue && issue.nodeType ? issue.nodeType : "",
             location: location,
-            message: message
+            message: message,
+            category: issue && issue.category ? issue.category : root.diagnosticCategory({
+                source: source,
+                severity: issue && issue.severity ? issue.severity : "error",
+                code: issue && issue.code ? issue.code : "",
+                message: message
+            }),
+            action: issue && issue.action ? issue.action : root.diagnosticAction({
+                code: issue && issue.code ? issue.code : "",
+                message: message
+            })
         }
     }
 
     function rebuildDiagnostics() {
-        root.diagnostics = root.schemaDiagnostics.concat(root.runtimeDiagnostics)
+        root.diagnostics = root.schemaDiagnostics.concat(root.modelDiagnostics).concat(root.runtimeDiagnostics)
     }
 
     function refreshSchemaDiagnostics() {
@@ -83,6 +220,200 @@ ApplicationWindow {
         }
         root.schemaDiagnostics = normalized
         root.rebuildDiagnostics()
+    }
+
+    function refreshModelDiagnostics() {
+        const issues = root.modelCatalog ? root.modelCatalog.diagnostics : []
+        const normalized = []
+        for (let i = 0; i < issues.length; ++i) {
+            normalized.push(root.normalizeDiagnostic("Models", issues[i]))
+        }
+        root.modelDiagnostics = normalized
+        root.rebuildDiagnostics()
+    }
+
+    function rescanModels() {
+        if (!root.modelCatalog) {
+            return
+        }
+        root.modelCatalog.reload()
+        root.refreshModelDiagnostics()
+        statusLabel.text = "Model catalog refreshed"
+    }
+
+    function modelCategoryLabel(categoryId) {
+        if (!root.modelCatalog) {
+            return categoryId || "All"
+        }
+        const categories = root.modelCatalog.categories || []
+        for (let i = 0; i < categories.length; ++i) {
+            if (categories[i].id === categoryId) {
+                return categories[i].label
+            }
+        }
+        return categoryId || "All"
+    }
+
+    function filteredModelResources() {
+        const rows = root.modelCatalog ? (root.modelCatalog.resourceRows || []) : []
+        const query = root.assetSearchText.toLowerCase()
+        const category = root.assetCategoryFilter
+        const result = []
+        for (let i = 0; i < rows.length; ++i) {
+            const row = rows[i]
+            if (category !== "" && row.categoryId !== category) {
+                continue
+            }
+            const text = [
+                row.name || "",
+                row.categoryLabel || "",
+                row.family || "",
+                row.role || "",
+                row.format || "",
+                row.path || ""
+            ].join(" ").toLowerCase()
+            if (query === "" || text.indexOf(query) >= 0) {
+                result.push(row)
+            }
+        }
+        return result
+    }
+
+    function addModelRoot(categoryId, folderUrl) {
+        if (!root.modelCatalog || !folderUrl || String(folderUrl) === "") {
+            return
+        }
+        let path = String(folderUrl)
+        if (path.startsWith("file:///")) {
+            path = path.length > 9 && path.charAt(9) === ":" ? path.substring(8) : path.substring(7)
+        }
+        path = decodeURIComponent(path)
+        const ok = categoryId === ""
+                ? root.modelCatalog.addExternalRoot(path)
+                : root.modelCatalog.addCategoryRoot(categoryId, path)
+        statusLabel.text = ok ? "Model root added" : "Model root was not added"
+        if (ok) {
+            root.refreshModelDiagnostics()
+        }
+    }
+
+    function removeModelRoot(rootInfo) {
+        if (!root.modelCatalog || !rootInfo || !rootInfo.path) {
+            return
+        }
+        const categoryId = rootInfo.categoryId || ""
+        const ok = categoryId === ""
+                ? root.modelCatalog.removeExternalRoot(rootInfo.path)
+                : root.modelCatalog.removeCategoryRoot(categoryId, rootInfo.path)
+        statusLabel.text = ok ? "Model root removed" : "Model root was not removed"
+        if (ok) {
+            root.refreshModelDiagnostics()
+        }
+    }
+
+    function modelRootCategoryOptions() {
+        return [
+            { label: "All model families", id: "" },
+            { label: "Flux", id: "flux_model" },
+            { label: "Flux LoRA", id: "flux_lora" },
+            { label: "Flux ControlNet", id: "flux_controlnet" },
+            { label: "ControlNet Aux", id: "controlnet_aux" },
+            { label: "Vision Models", id: "vision_model" },
+            { label: "YOLO", id: "yolo" },
+            { label: "SAM", id: "sam" },
+            { label: "OCR", id: "ocr" }
+        ]
+    }
+
+    function reloadWorkflowTemplates() {
+        if (root.workflowTemplates) {
+            root.workflowTemplates.reload()
+            statusLabel.text = "Workflow templates refreshed"
+        }
+    }
+
+    function workflowTemplateCategoryLabel(categoryId) {
+        if (!root.workflowTemplates || categoryId === "") {
+            return "All template groups"
+        }
+        const categories = root.workflowTemplates.categories || []
+        for (let i = 0; i < categories.length; ++i) {
+            if (categories[i].id === categoryId) {
+                return categories[i].label
+            }
+        }
+        return categoryId
+    }
+
+    function loadWorkflowTemplate(templateItem) {
+        if (!templateItem || !templateItem.fileUrl) {
+            statusLabel.text = "Template is missing its workflow file"
+            return
+        }
+        root.loadWorkflowFrom(templateItem.fileUrl)
+        root.activeWorkspaceSection = "Workflows"
+    }
+
+    function filteredWorkflowTemplates() {
+        return root.workflowTemplates
+                ? root.workflowTemplates.filteredTemplates(root.workflowTemplateSearchText, root.workflowTemplateCategoryFilter)
+                : []
+    }
+
+    function templateReadiness(templateItem) {
+        const requirements = templateItem && templateItem.requirements ? templateItem.requirements : []
+        let missing = 0
+        let warnings = templateItem && templateItem.heavy ? 1 : 0
+        for (let i = 0; i < requirements.length; ++i) {
+            const req = requirements[i]
+            if (!req || req.optional === true) {
+                continue
+            }
+            const value = req.value || "auto"
+            let ready = false
+            if (root.modelCatalog) {
+                const info = root.modelCatalog.resourceInfo(req.categoryId, value)
+                ready = info && (info.status === "ready"
+                                 || info.status === "manual_ready"
+                                 || info.status === "auto_ready")
+            }
+            if (!ready) {
+                missing += 1
+            }
+        }
+        const status = missing > 0 ? "missing" : (warnings > 0 ? "warning" : "ready")
+        return {
+            status: status,
+            missing: missing,
+            warnings: warnings,
+            text: missing > 0
+                  ? missing + " required model slot(s) need attention"
+                  : (warnings > 0 ? "Heavy workflow, run deliberately" : "Ready to load")
+        }
+    }
+
+    function templateReadinessColor(status) {
+        if (status === "missing") {
+            return "#ff8f8f"
+        }
+        if (status === "warning") {
+            return "#fbbf24"
+        }
+        return "#5fbf7a"
+    }
+
+    function shouldKeepRuntimeDiagnostic(issue) {
+        const severity = issue && issue.severity ? issue.severity : "info"
+        if (severity !== "info") {
+            return true
+        }
+        const code = issue && issue.code ? issue.code : ""
+        return code === "runtime_info"
+                || code === "model_catalog"
+                || code === "plugin_diagnostic"
+                || code === "memory_released"
+                || code === "backend_memory_released"
+                || code === "backend_memory_released_after_run"
     }
 
     function clearRuntimeDiagnostics() {
@@ -100,6 +431,9 @@ ApplicationWindow {
     }
 
     function appendRuntimeDiagnostic(source, issue) {
+        if (!root.shouldKeepRuntimeDiagnostic(issue)) {
+            return
+        }
         const normalized = root.normalizeDiagnostic(source, issue)
         const nextDiagnostics = root.runtimeDiagnostics.slice()
         nextDiagnostics.push(normalized)
@@ -108,16 +442,67 @@ ApplicationWindow {
     }
 
     function setExecutionDiagnostic(message) {
+        const oom = root.isOutOfMemoryMessage(message)
         root.appendRuntimeDiagnostic("Execution", {
             severity: "error",
-            code: "execution_error",
+            code: oom ? "cuda_out_of_memory" : "execution_error",
             message: message
         })
+    }
+
+    function isOutOfMemoryMessage(message) {
+        const text = String(message || "").toLowerCase()
+        return text.indexOf("out of memory") >= 0
+                || text.indexOf("outofmemoryerror") >= 0
+                || text.indexOf("cublas_status_alloc_failed") >= 0
+                || (text.indexOf("cuda") >= 0 && text.indexOf("memory") >= 0)
     }
 
     function openDiagnostics(title) {
         root.diagnosticsTitle = title || "Diagnostics"
         diagnosticsDialog.open()
+    }
+
+    function bindCurrentDocumentObjects() {
+        if (!root.documentManager) {
+            return
+        }
+
+        root.nodeModel = root.documentManager.currentNodeModel
+        root.connectionModel = root.documentManager.currentConnectionModel
+        root.workflowManager = root.documentManager.currentWorkflowManager
+        root.graphExecutor = root.documentManager.currentGraphExecutor
+        root.executionRunning = root.graphExecutor ? root.graphExecutor.running : false
+        root.refreshSelectedNodeData()
+    }
+
+    function detachCurrentDocumentObjects() {
+        canvas.selectedNodeId = ""
+        canvas.selectedNodeX = 0
+        canvas.selectedNodeY = 0
+        canvas.hoveredPort = null
+        canvas.isConnecting = false
+        canvas.connectStartPort = null
+        canvas.connectCurrentPos = Qt.point(0, 0)
+        canvas.nodeUIItems = ({})
+        root.selectedNodeData = null
+        root.nodeModel = null
+        root.connectionModel = null
+        root.workflowManager = null
+        root.graphExecutor = null
+        root.executionRunning = false
+    }
+
+    function prepareApplicationShutdown() {
+        if (root.shutdownPrepared) {
+            return
+        }
+        root.shutdownPrepared = true
+        root.captureActiveWorkflowTab()
+        root.detachCurrentDocumentObjects()
+        if (root.documentManager) {
+            root.documentManager.shutdownRuntimes()
+        }
     }
 
     function workflowDisplayName(fileUrl) {
@@ -143,18 +528,7 @@ ApplicationWindow {
     }
 
     function workflowTabForFile(fileUrl) {
-        const targetKey = root.normalizedWorkflowFileKey(fileUrl)
-        if (targetKey === "") {
-            return null
-        }
-
-        for (let i = 0; i < root.workflowTabs.length; ++i) {
-            const tab = root.workflowTabs[i]
-            if (root.normalizedWorkflowFileKey(tab.fileUrl) === targetKey) {
-                return tab
-            }
-        }
-        return null
+        return root.documentManager ? root.documentManager.tabForFile(fileUrl) : 0
     }
 
     function workflowDirty() {
@@ -162,27 +536,15 @@ ApplicationWindow {
     }
 
     function workflowTabById(tabId) {
-        for (let i = 0; i < root.workflowTabs.length; ++i) {
-            if (root.workflowTabs[i].id === tabId) {
-                return root.workflowTabs[i]
-            }
-        }
-        return null
+        return root.documentManager && root.documentManager.hasTab(tabId) ? tabId : 0
     }
 
     function activeWorkflowTab() {
-        return root.workflowTabById(root.activeWorkflowTabId)
+        return root.documentManager ? root.documentManager.currentTabId : 0
     }
 
-    function workflowTabTitle(tab) {
-        if (!tab) {
-            return "Untitled"
-        }
-        if (tab.id === root.activeWorkflowTabId && root.workflowManager) {
-            const currentName = root.workflowDisplayName(root.workflowManager.currentFileUrl)
-            return currentName === "Untitled" ? tab.title : currentName
-        }
-        return tab.title || "Untitled"
+    function workflowTabTitle(tabId) {
+        return root.documentManager ? root.documentManager.tabTitle(tabId) : "Untitled"
     }
 
     function workflowDocumentId(tabId) {
@@ -190,7 +552,7 @@ ApplicationWindow {
     }
 
     function activeWorkflowDocumentId() {
-        return root.workflowDocumentId(root.activeWorkflowTabId)
+        return root.documentManager ? root.documentManager.currentDocumentId() : "tab_default"
     }
 
     function syncRuntimeDocumentId() {
@@ -199,143 +561,156 @@ ApplicationWindow {
         }
     }
 
-    function workflowTabDirty(tab) {
-        if (!tab) {
+    function workflowTabDirty(tabId) {
+        if (!tabId || !root.documentManager) {
             return false
         }
-        if (tab.id === root.activeWorkflowTabId) {
-            return root.workflowDirty()
+        return root.documentManager.tabDirty(tabId)
+    }
+
+    function anyWorkflowRunning() {
+        return root.anyExecutionRunning
+    }
+
+    function currentWorkflowSnapshot() {
+        return root.workflowManager ? root.workflowManager.currentWorkflowJson() : ""
+    }
+
+    function syncAfterWorkflowHistoryChange() {
+        if (root.documentManager && canvas) {
+            canvas.nodeIdCounter = Math.max(1, root.documentManager.currentNextNodeId())
         }
-        if (tab.cleanSnapshot !== undefined) {
-            return tab.snapshot !== tab.cleanSnapshot
+        if (canvas.selectedNodeId !== "" && root.nodeModel) {
+            const selected = root.nodeModel.getNode(canvas.selectedNodeId)
+            if (!selected || selected.nodeId === undefined || selected.nodeId === "") {
+                canvas.selectedNodeId = ""
+                canvas.selectedNodeX = 0
+                canvas.selectedNodeY = 0
+            }
         }
-        return !!tab.dirty
+        root.refreshSelectedNodeData()
+        root.captureActiveWorkflowTab()
+    }
+
+    function commitWorkflowEdit(label, beforeSnapshot) {
+        if (!root.documentManager || !beforeSnapshot || beforeSnapshot === "") {
+            return false
+        }
+
+        const changed = root.documentManager.commitCurrentWorkflowSnapshot(label, beforeSnapshot)
+        if (changed) {
+            root.syncAfterWorkflowHistoryChange()
+        }
+        return changed
+    }
+
+    function undoWorkflowEdit() {
+        if (!root.documentManager || root.anyWorkflowRunning() || !root.documentManager.canUndo) {
+            return
+        }
+        if (root.documentManager.undo()) {
+            root.syncAfterWorkflowHistoryChange()
+            statusLabel.text = "Undo"
+        }
+    }
+
+    function redoWorkflowEdit() {
+        if (!root.documentManager || root.anyWorkflowRunning() || !root.documentManager.canRedo) {
+            return
+        }
+        if (root.documentManager.redo()) {
+            root.syncAfterWorkflowHistoryChange()
+            statusLabel.text = "Redo"
+        }
+    }
+
+    function updateNodeParamWithUndo(nodeId, paramName, value) {
+        if (!root.nodeModel || nodeId === "" || paramName === "") {
+            return
+        }
+
+        const before = root.currentWorkflowSnapshot()
+        root.nodeModel.updateNodeParam(nodeId, paramName, value)
+        root.commitWorkflowEdit("Edit " + paramName, before)
+    }
+
+    function deleteNodeWithUndo(nodeId) {
+        if (!root.nodeModel || !root.connectionModel || nodeId === "") {
+            return
+        }
+
+        const before = root.currentWorkflowSnapshot()
+        if (canvas.selectedNodeId === nodeId) {
+            canvas.selectedNodeId = ""
+        }
+        root.connectionModel.removeConnectionsByNode(nodeId)
+        root.nodeModel.removeNode(nodeId)
+        root.commitWorkflowEdit("Delete Node", before)
+    }
+
+    function disconnectPortWithUndo(nodeId, portIndex, isInput) {
+        if (!root.connectionModel || nodeId === "") {
+            return
+        }
+
+        const before = root.currentWorkflowSnapshot()
+        root.connectionModel.removeConnectionByPort(nodeId, portIndex, isInput)
+        root.commitWorkflowEdit("Disconnect Port", before)
+    }
+
+    function addConnectionWithUndo(fromNodeId, fromPortIndex, toNodeId, toPortIndex) {
+        if (!root.connectionModel || fromNodeId === "" || toNodeId === "") {
+            return
+        }
+
+        const before = root.currentWorkflowSnapshot()
+        root.connectionModel.addConnection(fromNodeId, fromPortIndex, toNodeId, toPortIndex)
+        root.commitWorkflowEdit("Connect Nodes", before)
     }
 
     function workflowDisplayTitle() {
-        const tab = root.activeWorkflowTab()
-        const name = tab ? root.workflowTabTitle(tab)
-                         : root.workflowDisplayName(root.workflowManager ? root.workflowManager.currentFileUrl : "")
+        const name = root.documentManager ? root.documentManager.currentTitle
+                                          : root.workflowDisplayName(root.workflowManager ? root.workflowManager.currentFileUrl : "")
         return root.workflowDirty() ? name + " *" : name
     }
 
-    function replaceWorkflowTab(updatedTab) {
-        const nextTabs = []
-        let replaced = false
-        for (let i = 0; i < root.workflowTabs.length; ++i) {
-            if (root.workflowTabs[i].id === updatedTab.id) {
-                nextTabs.push(updatedTab)
-                replaced = true
-            } else {
-                nextTabs.push(root.workflowTabs[i])
-            }
-        }
-        if (!replaced) {
-            nextTabs.push(updatedTab)
-        }
-        root.workflowTabs = nextTabs
-    }
-
     function captureActiveWorkflowTab() {
-        if (!root.workflowManager || root.activeWorkflowTabId === 0) {
-            return
+        if (root.documentManager) {
+            root.documentManager.refreshCurrentTabMetadata()
         }
-
-        const tab = root.activeWorkflowTab()
-        if (!tab) {
-            return
-        }
-
-        const currentName = root.workflowDisplayName(root.workflowManager.currentFileUrl)
-        const title = currentName === "Untitled" ? (tab.title || "Untitled") : currentName
-        root.replaceWorkflowTab({
-            id: tab.id,
-            title: title,
-            fileUrl: root.workflowManager.currentFileUrl,
-            snapshot: root.workflowManager.currentWorkflowJson(),
-            cleanSnapshot: root.workflowManager.cleanWorkflowJson(),
-            dirty: root.workflowDirty(),
-            transientSnapshot: root.transientWorkflowSnapshot
-        })
     }
 
     function ensureWorkflowTabs() {
-        if (!root.workflowManager || root.workflowTabs.length > 0) {
-            return
-        }
-
-        const id = root.nextWorkflowTabId++
-        root.activeWorkflowTabId = id
-        root.workflowTabs = [{
-            id: id,
-            title: "Untitled " + id,
-            fileUrl: root.workflowManager.currentFileUrl,
-            snapshot: root.workflowManager.currentWorkflowJson(),
-            cleanSnapshot: root.workflowManager.cleanWorkflowJson(),
-            dirty: root.workflowDirty(),
-            transientSnapshot: root.transientWorkflowSnapshot
-        }]
+        root.bindCurrentDocumentObjects()
     }
 
     function createNewWorkflowTab() {
-        if (!root.workflowManager || root.executionRunning) {
+        if (!root.documentManager || root.anyWorkflowRunning()) {
             return
         }
 
-        root.ensureWorkflowTabs()
-        root.captureActiveWorkflowTab()
-
-        const id = root.nextWorkflowTabId++
-        root.workflowManager.newWorkflow()
+        root.documentManager.createNewTab()
+        root.bindCurrentDocumentObjects()
         root.transientWorkflowSnapshot = ""
         root.resetCanvasForWorkflow(1)
-        root.activeWorkflowTabId = id
-        root.workflowTabs = root.workflowTabs.concat([{
-            id: id,
-            title: "Untitled " + id,
-            fileUrl: "",
-            snapshot: root.workflowManager.currentWorkflowJson(),
-            cleanSnapshot: root.workflowManager.cleanWorkflowJson(),
-            dirty: false,
-            transientSnapshot: ""
-        }])
-        root.syncRuntimeDocumentId()
         statusLabel.text = "New workflow tab"
     }
 
     function switchWorkflowTab(tabId) {
-        if (!root.workflowManager || root.executionRunning || tabId === root.activeWorkflowTabId) {
+        if (!root.documentManager || root.anyWorkflowRunning() || tabId === root.documentManager.currentTabId) {
             return
         }
 
-        root.ensureWorkflowTabs()
         root.captureActiveWorkflowTab()
-
-        let targetTab = null
-        for (let i = 0; i < root.workflowTabs.length; ++i) {
-            if (root.workflowTabs[i].id === tabId) {
-                targetTab = root.workflowTabs[i]
-                break
-            }
-        }
-        if (!targetTab) {
+        if (!root.documentManager.switchToTab(tabId)) {
+            statusLabel.text = "Workflow tab failed to switch"
             return
         }
 
-        const maxNodeId = root.workflowManager.restoreWorkflowJsonWithCleanSnapshot(
-                    targetTab.snapshot,
-                    targetTab.fileUrl || "",
-                    targetTab.cleanSnapshot || "")
-        if (maxNodeId < 0) {
-            statusLabel.text = "Workflow tab failed to load"
-            return
-        }
-
-        root.activeWorkflowTabId = targetTab.id
-        root.transientWorkflowSnapshot = targetTab.transientSnapshot || ""
-        root.resetCanvasForWorkflow(maxNodeId + 1)
-        root.syncRuntimeDocumentId()
-        statusLabel.text = "Switched: " + root.workflowTabTitle(targetTab)
+        root.bindCurrentDocumentObjects()
+        root.transientWorkflowSnapshot = ""
+        root.resetCanvasForWorkflow(root.documentManager.currentNextNodeId())
+        statusLabel.text = "Switched: " + root.workflowTabTitle(tabId)
     }
 
     function refreshSelectedNodeData() {
@@ -349,6 +724,10 @@ ApplicationWindow {
         canvas.selectedNodeX = 0
         canvas.selectedNodeY = 0
         root.selectedNodeData = null
+        canvas.hoveredPort = null
+        canvas.isConnecting = false
+        canvas.connectStartPort = null
+        canvas.connectCurrentPos = Qt.point(0, 0)
         canvas.nodeIdCounter = Math.max(1, nextNodeId)
         canvas.scaleFactor = 1.0
         canvas.contentX = 0
@@ -359,10 +738,95 @@ ApplicationWindow {
     }
 
     function newWorkflow() {
-        if (!root.workflowManager || root.executionRunning) {
+        if (!root.workflowManager || root.anyWorkflowRunning()) {
             return
         }
         root.createNewWorkflowTab()
+    }
+
+    function closeWorkflowTab(tabId) {
+        if (!root.documentManager || root.anyWorkflowRunning()) {
+            return false
+        }
+
+        const title = root.workflowTabTitle(tabId)
+        const closingCurrentTab = tabId === root.documentManager.currentTabId
+        if (closingCurrentTab) {
+            root.detachCurrentDocumentObjects()
+        }
+        if (!root.documentManager.closeTab(tabId)) {
+            if (closingCurrentTab) {
+                root.bindCurrentDocumentObjects()
+            }
+            statusLabel.text = "Workflow tab failed to close"
+            return false
+        }
+
+        root.bindCurrentDocumentObjects()
+        root.transientWorkflowSnapshot = ""
+        root.resetCanvasForWorkflow(root.documentManager.currentNextNodeId())
+        statusLabel.text = "Closed: " + title
+        return true
+    }
+
+    function requestCloseWorkflowTab(tabId) {
+        if (!root.documentManager || root.anyWorkflowRunning() || !root.documentManager.hasTab(tabId)) {
+            return
+        }
+
+        if (tabId !== root.documentManager.currentTabId) {
+            root.switchWorkflowTab(tabId)
+        }
+
+        if (root.workflowTabDirty(tabId)) {
+            root.pendingCloseTabId = tabId
+            closeWorkflowDialog.open()
+            return
+        }
+
+        root.closeWorkflowTab(tabId)
+    }
+
+    function clearPendingCloseWorkflowTab() {
+        root.pendingCloseTabId = 0
+        root.pendingCloseAfterSave = false
+    }
+
+    function saveAndClosePendingWorkflowTab() {
+        const tabId = root.pendingCloseTabId
+        if (!tabId || !root.documentManager || !root.documentManager.hasTab(tabId)) {
+            root.clearPendingCloseWorkflowTab()
+            closeWorkflowDialog.close()
+            return
+        }
+
+        if (tabId !== root.documentManager.currentTabId) {
+            root.switchWorkflowTab(tabId)
+        }
+
+        root.pendingCloseAfterSave = true
+        closeWorkflowDialog.close()
+        if (!root.workflowManager.hasCurrentFile()) {
+            saveDialog.open()
+            return
+        }
+
+        if (root.saveCurrentWorkflow()) {
+            root.clearPendingCloseWorkflowTab()
+            root.closeWorkflowTab(tabId)
+        } else {
+            root.clearPendingCloseWorkflowTab()
+            statusLabel.text = "Save failed"
+        }
+    }
+
+    function discardAndClosePendingWorkflowTab() {
+        const tabId = root.pendingCloseTabId
+        root.clearPendingCloseWorkflowTab()
+        closeWorkflowDialog.close()
+        if (tabId) {
+            root.closeWorkflowTab(tabId)
+        }
     }
 
     function saveWorkflowTo(fileUrl) {
@@ -406,13 +870,20 @@ ApplicationWindow {
 
         const existingTab = root.workflowTabForFile(fileUrl)
         if (existingTab) {
-            root.switchWorkflowTab(existingTab.id)
+            root.switchWorkflowTab(existingTab)
             statusLabel.text = "Switched to open workflow: " + root.workflowTabTitle(existingTab)
             return
         }
 
+        if (!root.workflowIsEmptyScratch()) {
+            root.createNewWorkflowTab()
+        }
+
         const maxNodeId = root.workflowManager.loadWorkflow(String(fileUrl))
         if (maxNodeId >= 0) {
+            if (root.documentManager) {
+                root.documentManager.clearCurrentUndoStack()
+            }
             root.transientWorkflowSnapshot = ""
             root.resetCanvasForWorkflow(maxNodeId + 1)
             root.captureActiveWorkflowTab()
@@ -430,44 +901,183 @@ ApplicationWindow {
     }
 
     function dirtyWorkflowTabs() {
-        const dirtyTabs = []
-        for (let i = 0; i < root.workflowTabs.length; ++i) {
-            const tab = root.workflowTabs[i]
-            if (root.workflowTabDirty(tab)) {
-                dirtyTabs.push(tab)
-            }
-        }
-        return dirtyTabs
+        return []
     }
 
     function hasDirtyWorkflowTabs() {
-        return root.dirtyWorkflowTabs().length > 0
+        return root.documentManager ? root.documentManager.hasDirtyTabs() : false
     }
 
     function dirtyWorkflowSummary() {
-        const dirtyTabs = root.dirtyWorkflowTabs()
-        if (dirtyTabs.length === 0) {
-            return "No unsaved workflows."
-        }
-
-        const names = []
-        for (let i = 0; i < dirtyTabs.length && i < 4; ++i) {
-            names.push(root.workflowTabTitle(dirtyTabs[i]))
-        }
-        const suffix = dirtyTabs.length > names.length ? "\n..." : ""
-        return dirtyTabs.length + " unsaved workflow(s):\n" + names.join("\n") + suffix
+        return root.documentManager ? root.documentManager.dirtySummary() : "No unsaved workflows."
     }
 
     function clearExecutionCache() {
-        if (!root.graphExecutor || root.executionRunning) {
+        if (!root.graphExecutor || root.anyWorkflowRunning()) {
             return
         }
         root.graphExecutor.clearExecutionCache()
         statusLabel.text = "Execution cache cleared"
     }
 
+    function freeGpuMemory() {
+        if (!root.documentManager || root.anyWorkflowRunning()) {
+            return
+        }
+
+        const ok = root.documentManager.freeAllPythonBackendMemory()
+        statusLabel.text = ok ? "Python backend GPU memory released" : "GPU memory release failed"
+        root.refreshBackendStatusDiagnostics(false)
+    }
+
+    function formatBytes(bytes) {
+        const value = Number(bytes || 0)
+        if (value <= 0) {
+            return "0 MB"
+        }
+        const mb = value / (1024 * 1024)
+        if (mb < 1024) {
+            return mb.toFixed(0) + " MB"
+        }
+        return (mb / 1024).toFixed(2) + " GB"
+    }
+
+    function backendPolicyLabel(policy) {
+        return policy === "release_after_run" ? "Release After Run" : "Keep Models"
+    }
+
+    function backendStateLabel(status) {
+        if (!status) {
+            return "Unknown"
+        }
+        if (status.statusError) {
+            return "Error"
+        }
+        if (status.statusUnavailable) {
+            return status.running ? "Running" : "Unavailable"
+        }
+        if (status.running) {
+            return "Running"
+        }
+        return status.backendStarted ? "Started" : "Idle"
+    }
+
+    function backendStateColor(status) {
+        if (!status) {
+            return "#9ca3af"
+        }
+        if (status.statusError) {
+            return "#ff8f8f"
+        }
+        if (status.running || status.statusUnavailable) {
+            return "#fbbf24"
+        }
+        return status.backendStarted ? "#5fbf7a" : "#9ca3af"
+    }
+
+    function backendCacheSummary(status) {
+        if (!status) {
+            return "cache: 0, objects: 0"
+        }
+        if (!status.backendStarted) {
+            return "cache: 0, objects: 0"
+        }
+        return "cache: " + (status.cacheEntries || 0) + ", objects: " + (status.objectEntries || 0)
+    }
+
+    function backendCudaSummary(status) {
+        if (!status) {
+            return "runtime status unavailable"
+        }
+        if (status.statusUnavailable) {
+            return status.message || "Backend status is unavailable while this workflow is running."
+        }
+        if (status.statusError) {
+            return "error: " + status.statusError
+        }
+        if (!status.backendStarted) {
+            return "backend process is not started"
+        }
+        if (status.cudaError) {
+            return "CUDA status error: " + status.cudaError
+        }
+        if (!status.cudaAvailable) {
+            return "CUDA unavailable"
+        }
+
+        let summary = "CUDA available"
+        if (status.cudaDevice) {
+            summary += ": " + status.cudaDevice
+        }
+        if (status.backendPid) {
+            summary += " | pid: " + status.backendPid
+        }
+        return summary
+    }
+
+    function backendMemorySummary(status) {
+        if (!status) {
+            return "allocated: 0 MB, reserved: 0 MB"
+        }
+        if (!status.backendStarted || !status.cudaAvailable) {
+            return "allocated: 0 MB, reserved: 0 MB"
+        }
+
+        let summary = "allocated: " + root.formatBytes(status.cudaAllocatedBytes)
+                + ", reserved: " + root.formatBytes(status.cudaReservedBytes)
+        if (status.cudaFreeBytes) {
+            summary += ", free: " + root.formatBytes(status.cudaFreeBytes)
+        }
+        if (status.cudaTotalBytes) {
+            summary += ", total: " + root.formatBytes(status.cudaTotalBytes)
+        }
+        return summary
+    }
+
+    function refreshBackendStatusDiagnostics(openPanel) {
+        if (!root.documentManager) {
+            return
+        }
+
+        const statuses = root.documentManager.pythonBackendStatuses()
+        root.backendStatuses = statuses
+        const diagnostics = []
+        let startedCount = 0
+        let runningCount = 0
+        for (let i = 0; i < statuses.length; ++i) {
+            const status = statuses[i]
+            const started = status.backendStarted === true
+            const running = status.running === true
+            if (started) {
+                startedCount += 1
+            }
+            if (running) {
+                runningCount += 1
+            }
+
+            let message = "tab " + status.tabId + ": " + status.title
+                    + "\nstate: " + root.backendStateLabel(status)
+                    + "\npolicy: " + root.backendPolicyLabel(status.releasePolicy)
+                    + "\n" + root.backendCudaSummary(status)
+                    + "\n" + root.backendMemorySummary(status)
+                    + "\n" + root.backendCacheSummary(status)
+
+            diagnostics.push({
+                severity: status.statusError ? "warning" : "info",
+                code: "backend_status",
+                message: message
+            })
+        }
+
+        root.setRuntimeDiagnostics("Runtime", diagnostics)
+        statusLabel.text = "Backend status: " + startedCount + " started, " + runningCount + " running"
+        if (openPanel) {
+            backendStatusDialog.open()
+        }
+    }
+
     function restartPythonBackend() {
-        if (!root.graphExecutor || root.executionRunning) {
+        if (!root.graphExecutor || root.anyWorkflowRunning()) {
             return
         }
         root.graphExecutor.restartPythonBackend()
@@ -497,7 +1107,7 @@ ApplicationWindow {
             id: id,
             source: source || "Run",
             title: root.workflowSummaryTitle(),
-            tabId: root.activeWorkflowTabId,
+            tabId: root.documentManager ? root.documentManager.currentTabId : 0,
             snapshot: root.workflowManager.currentWorkflowJson(),
             nodeCount: root.workflowManager.nodeCount(),
             connectionCount: root.workflowManager.connectionCount(),
@@ -520,6 +1130,8 @@ ApplicationWindow {
         const completedAt = new Date()
         const startedAt = root.activeExecutionStartedAt || completedAt
         const durationMs = Math.max(0, completedAt - startedAt)
+        const failureTarget = status === "failed" ? root.currentFailureTarget() : null
+        const diagnosticSnapshot = root.runtimeDiagnostics.slice(0, 12)
         const record = {
             id: root.activeExecutionItem.id,
             title: root.activeExecutionItem.title,
@@ -534,7 +1146,11 @@ ApplicationWindow {
             status: status,
             message: message || "",
             nodesRun: nodesRun || 0,
-            diagnosticCount: root.runtimeDiagnostics.length
+            diagnosticCount: root.runtimeDiagnostics.length,
+            diagnostics: diagnosticSnapshot,
+            failedNodeId: failureTarget && failureTarget.nodeId ? failureTarget.nodeId : "",
+            failedNodeTitle: failureTarget && failureTarget.title ? failureTarget.title : "",
+            failedNodeMessage: failureTarget && failureTarget.message ? failureTarget.message : ""
         }
 
         const nextHistory = root.executionHistory.slice()
@@ -561,8 +1177,102 @@ ApplicationWindow {
         }
     }
 
+    function nodeTitleById(nodeId) {
+        if (!root.nodeModel || !nodeId) {
+            return ""
+        }
+        const node = root.nodeModel.getNode(nodeId)
+        return node && node.title ? node.title : ""
+    }
+
+    function focusNode(nodeId) {
+        if (!root.nodeModel || !nodeId) {
+            return false
+        }
+
+        const node = root.nodeModel.getNode(nodeId)
+        if (!node || !node.nodeId) {
+            statusLabel.text = "Node is not in the active workflow: " + nodeId
+            return false
+        }
+
+        canvas.selectedNodeId = nodeId
+        canvas.selectedNodeX = Number(node.x || 0)
+        canvas.selectedNodeY = Number(node.y || 0)
+        const visibleWidth = Math.max(1, canvas.width / canvas.scaleFactor)
+        const visibleHeight = Math.max(1, canvas.height / canvas.scaleFactor)
+        canvas.contentX = canvas.selectedNodeX - visibleWidth * 0.45
+        canvas.contentY = canvas.selectedNodeY - visibleHeight * 0.35
+        canvas.updateStatus()
+        root.refreshSelectedNodeData()
+        statusLabel.text = "Selected node: " + (node.title || nodeId)
+        return true
+    }
+
+    function firstDiagnosticNode() {
+        const diagnostics = root.runtimeDiagnostics || []
+        for (let i = 0; i < diagnostics.length; ++i) {
+            const item = diagnostics[i]
+            if (item && item.nodeId && item.severity === "error") {
+                return item
+            }
+        }
+        for (let j = 0; j < diagnostics.length; ++j) {
+            const item = diagnostics[j]
+            if (item && item.nodeId) {
+                return item
+            }
+        }
+        return null
+    }
+
+    function currentFailureTarget() {
+        if (root.lastFailedNodeId !== "") {
+            return {
+                nodeId: root.lastFailedNodeId,
+                title: root.nodeTitleById(root.lastFailedNodeId),
+                message: root.lastFailedNodeMessage
+            }
+        }
+
+        const diagnostic = root.firstDiagnosticNode()
+        if (diagnostic) {
+            return {
+                nodeId: diagnostic.nodeId,
+                title: root.nodeTitleById(diagnostic.nodeId) || diagnostic.nodeType || diagnostic.nodeId,
+                message: diagnostic.message || ""
+            }
+        }
+        return null
+    }
+
+    function focusFirstFailedNode(openPanel) {
+        const target = root.currentFailureTarget()
+        if (target && target.nodeId) {
+            root.focusNode(target.nodeId)
+            if (openPanel) {
+                root.openDiagnostics("Execution Diagnostics")
+            }
+            return true
+        }
+        if (openPanel) {
+            root.openDiagnostics("Execution Diagnostics")
+        }
+        return false
+    }
+
+    function showHistoryDiagnostics(item) {
+        root.historyDiagnosticPreview = item && item.diagnostics ? item.diagnostics : []
+        root.historyDiagnosticTitle = item && item.title ? "Run Diagnostics - " + item.title : "Run Diagnostics"
+        historyDiagnosticsDialog.open()
+    }
+
+    function latestExecutionRecord() {
+        return root.executionHistory.length > 0 ? root.executionHistory[0] : null
+    }
+
     function runCurrentWorkflow() {
-        if (!root.graphExecutor || root.executionRunning) {
+        if (!root.graphExecutor || root.anyWorkflowRunning()) {
             return
         }
 
@@ -682,7 +1392,7 @@ ApplicationWindow {
     }
 
     function loadAndRunSnapshotItem(item, source) {
-        if (!item || root.executionRunning || !root.workflowManager || !root.graphExecutor) {
+        if (!item || root.anyWorkflowRunning() || !root.workflowManager || !root.graphExecutor) {
             return
         }
 
@@ -693,6 +1403,9 @@ ApplicationWindow {
             if (maxNodeId < 0) {
                 statusLabel.text = "Queued workflow failed to load"
                 return
+            }
+            if (root.documentManager) {
+                root.documentManager.clearCurrentUndoStack()
             }
             root.transientWorkflowSnapshot = item.snapshot
             root.resetCanvasForWorkflow(maxNodeId + 1)
@@ -714,13 +1427,14 @@ ApplicationWindow {
     }
 
     function runSnapshotItem(item, source) {
-        if (!item || root.executionRunning || !root.workflowManager || !root.graphExecutor) {
+        if (!item || root.anyWorkflowRunning() || !root.workflowManager || !root.graphExecutor) {
             return
         }
 
-        if (item.tabId && item.tabId !== root.activeWorkflowTabId && root.workflowTabById(item.tabId)) {
+        const currentTabId = root.documentManager ? root.documentManager.currentTabId : 0
+        if (item.tabId && item.tabId !== currentTabId && root.workflowTabById(item.tabId)) {
             root.switchWorkflowTab(item.tabId)
-            if (item.tabId !== root.activeWorkflowTabId) {
+            if (!root.documentManager || item.tabId !== root.documentManager.currentTabId) {
                 return
             }
         }
@@ -739,7 +1453,7 @@ ApplicationWindow {
     }
 
     function processNextQueueItem() {
-        if (root.executionRunning || root.executionQueue.length === 0) {
+        if (root.anyWorkflowRunning() || root.executionQueue.length === 0) {
             return
         }
 
@@ -761,10 +1475,11 @@ ApplicationWindow {
 
     onClosing: function(closeEvent) {
         if (root.allowCloseWithoutPrompt) {
+            root.prepareApplicationShutdown()
             return
         }
 
-        if (root.executionRunning) {
+        if (root.anyWorkflowRunning()) {
             closeEvent.accepted = false
             statusLabel.text = "Cancel execution before closing"
             return
@@ -775,7 +1490,34 @@ ApplicationWindow {
         if (root.hasDirtyWorkflowTabs()) {
             closeEvent.accepted = false
             closeUnsavedDialog.open()
+            return
         }
+
+        root.prepareApplicationShutdown()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Z"
+        enabled: root.documentManager && root.documentManager.canUndo && !root.anyWorkflowRunning()
+        onActivated: root.undoWorkflowEdit()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Y"
+        enabled: root.documentManager && root.documentManager.canRedo && !root.anyWorkflowRunning()
+        onActivated: root.redoWorkflowEdit()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Shift+Z"
+        enabled: root.documentManager && root.documentManager.canRedo && !root.anyWorkflowRunning()
+        onActivated: root.redoWorkflowEdit()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Space"
+        enabled: !root.anyWorkflowRunning()
+        onActivated: canvas.openNodeSearchAt(canvas.width * 0.5, canvas.height * 0.45)
     }
 
     header: ToolBar {
@@ -813,17 +1555,20 @@ ApplicationWindow {
                     spacing: 4
 
                     Repeater {
-                        model: root.workflowTabs
+                        model: root.documentManager
 
                         delegate: Rectangle {
                             id: workflowTabItem
 
-                            required property var modelData
+                            required property int tabId
+                            required property string title
+                            required property bool dirty
 
-                            property bool tabActive: workflowTabItem.modelData.id === root.activeWorkflowTabId
-                            property bool tabDirty: root.workflowTabDirty(workflowTabItem.modelData)
+                            property bool tabActive: root.documentManager
+                                                     && workflowTabItem.tabId === root.documentManager.currentTabId
+                            property bool tabDirty: workflowTabItem.dirty
 
-                            width: Math.max(96, Math.min(180, tabTitle.implicitWidth + 24))
+                            width: Math.max(112, Math.min(190, tabTitle.implicitWidth + 48))
                             height: 26
                             radius: 4
                             color: workflowTabItem.tabActive ? "#3a3a3a" : (tabMouse.containsMouse ? "#303030" : "#252526")
@@ -834,10 +1579,10 @@ ApplicationWindow {
 
                                 anchors.verticalCenter: parent.verticalCenter
                                 anchors.left: parent.left
-                                anchors.right: parent.right
+                                anchors.right: tabClose.left
                                 anchors.leftMargin: 8
-                                anchors.rightMargin: 8
-                                text: root.workflowTabTitle(workflowTabItem.modelData)
+                                anchors.rightMargin: 4
+                                text: workflowTabItem.title
                                       + (workflowTabItem.tabDirty ? " *" : "")
                                 color: workflowTabItem.tabActive ? "#ffffff" : "#bbbbbb"
                                 font.pixelSize: 11
@@ -847,10 +1592,39 @@ ApplicationWindow {
                             MouseArea {
                                 id: tabMouse
 
-                                anchors.fill: parent
+                                anchors.left: parent.left
+                                anchors.top: parent.top
+                                anchors.bottom: parent.bottom
+                                anchors.right: tabClose.left
                                 hoverEnabled: true
-                                enabled: !root.executionRunning
-                                onClicked: root.switchWorkflowTab(workflowTabItem.modelData.id)
+                                enabled: !root.anyWorkflowRunning()
+                                onClicked: root.switchWorkflowTab(workflowTabItem.tabId)
+                            }
+
+                            ToolButton {
+                                id: tabClose
+
+                                anchors.right: parent.right
+                                anchors.rightMargin: 2
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 22
+                                height: 22
+                                text: "\u00d7"
+                                enabled: !root.anyWorkflowRunning()
+                                onClicked: root.requestCloseWorkflowTab(workflowTabItem.tabId)
+
+                                contentItem: Text {
+                                    text: tabClose.text
+                                    color: tabClose.hovered ? "#ffffff" : "#aaaaaa"
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                    font.pixelSize: 14
+                                }
+
+                                background: Rectangle {
+                                    radius: 3
+                                    color: tabClose.hovered ? "#4a3030" : "transparent"
+                                }
                             }
                         }
                     }
@@ -859,27 +1633,39 @@ ApplicationWindow {
 
             Button {
                 text: "New"
-                enabled: !root.executionRunning
+                enabled: !root.anyWorkflowRunning()
                 onClicked: root.newWorkflow()
             }
 
             Button {
                 text: root.workflowDirty() ? "Save *" : "Save"
-                enabled: !root.executionRunning
+                enabled: !root.anyWorkflowRunning()
                 font.bold: root.workflowDirty()
                 onClicked: root.saveCurrentWorkflow()
             }
 
             Button {
                 text: "Save As"
-                enabled: !root.executionRunning
+                enabled: !root.anyWorkflowRunning()
                 onClicked: saveDialog.open()
             }
 
             Button {
                 text: "Load"
-                enabled: !root.executionRunning
+                enabled: !root.anyWorkflowRunning()
                 onClicked: loadDialog.open()
+            }
+
+            Button {
+                text: "Undo"
+                enabled: root.documentManager && root.documentManager.canUndo && !root.anyWorkflowRunning()
+                onClicked: root.undoWorkflowEdit()
+            }
+
+            Button {
+                text: "Redo"
+                enabled: root.documentManager && root.documentManager.canRedo && !root.anyWorkflowRunning()
+                onClicked: root.redoWorkflowEdit()
             }
 
             Button {
@@ -898,20 +1684,53 @@ ApplicationWindow {
 
             Button {
                 text: "Enqueue"
-                enabled: !root.executionRunning
+                enabled: !root.anyWorkflowRunning()
                 onClicked: root.enqueueCurrentWorkflow(false)
             }
 
             Button {
                 text: "Clear Cache"
-                enabled: !root.executionRunning
+                enabled: !root.anyWorkflowRunning()
                 onClicked: root.clearExecutionCache()
             }
 
             Button {
+                text: "Free GPU"
+                enabled: !root.anyWorkflowRunning()
+                onClicked: root.freeGpuMemory()
+            }
+
+            ComboBox {
+                id: backendPolicyCombo
+
+                Layout.preferredWidth: 142
+                enabled: !root.anyWorkflowRunning()
+                model: ["Keep Models", "Release After Run"]
+                currentIndex: root.documentManager
+                              && root.documentManager.backendReleasePolicy === "release_after_run" ? 1 : 0
+                onActivated: function(index) {
+                    if (root.documentManager) {
+                        root.documentManager.backendReleasePolicy = index === 1 ? "release_after_run" : "keep_loaded"
+                    }
+                }
+            }
+
+            Button {
+                text: "Runtime"
+                enabled: !root.anyWorkflowRunning()
+                onClicked: root.refreshBackendStatusDiagnostics(true)
+            }
+
+            Button {
                 text: "Restart Backend"
-                enabled: !root.executionRunning
+                enabled: !root.anyWorkflowRunning()
                 onClicked: root.restartPythonBackend()
+            }
+
+            Button {
+                text: "Rescan Models"
+                enabled: !root.anyWorkflowRunning()
+                onClicked: root.rescanModels()
             }
 
             Button {
@@ -955,7 +1774,7 @@ ApplicationWindow {
                 ListView {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 132
-                    model: ["Assets", "Workflows", "Queue", "History"]
+                    model: ["Assets", "Workflows", "Queue", "History", "Results"]
                     clip: true
 
                     delegate: Rectangle {
@@ -1000,6 +1819,7 @@ ApplicationWindow {
                         switch (root.activeWorkspaceSection) {
                         case "Queue": return queuePanelComponent
                         case "History": return historyPanelComponent
+                        case "Results": return resultsPanelComponent
                         case "Workflows": return workflowsPanelComponent
                         default: return assetsPanelComponent
                         }
@@ -1010,15 +1830,350 @@ ApplicationWindow {
             Component {
                 id: assetsPanelComponent
 
-                Rectangle {
-                    color: "transparent"
+                ColumnLayout {
+                    spacing: 8
 
-                    Text {
-                        anchors.fill: parent
-                        text: "Assets panel is reserved for generated images, input media, and model assets."
-                        color: "#777777"
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Label {
+                            text: "Model Assets"
+                            color: "#cccccc"
+                            font.bold: true
+                            Layout.fillWidth: true
+                        }
+
+                        Button {
+                            text: "Rescan"
+                            enabled: !root.executionRunning
+                            implicitHeight: 24
+                            onClicked: root.rescanModels()
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 58
+                        radius: 4
+                        color: "#2d2d2d"
+                        border.color: "#3e3e3e"
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 10
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 1
+
+                                Label {
+                                    text: (root.modelCatalog ? root.modelCatalog.summary.resourceCount || 0 : 0) + " resources"
+                                    color: "#ffffff"
+                                    font.bold: true
+                                    font.pixelSize: 13
+                                }
+
+                                Label {
+                                    text: (root.modelCatalog ? root.modelCatalog.summary.externalCount || 0 : 0) + " external, "
+                                          + (root.modelCatalog ? root.modelCatalog.summary.directoryCount || 0 : 0) + " directories"
+                                    color: "#aaaaaa"
+                                    font.pixelSize: 10
+                                }
+                            }
+
+                            Label {
+                                text: (root.modelCatalog ? root.modelCatalog.summary.errorCount || 0 : 0) + "E / "
+                                      + (root.modelCatalog ? root.modelCatalog.summary.warningCount || 0 : 0) + "W"
+                                color: root.modelCatalog && root.modelCatalog.summary.errorCount > 0 ? "#ff8f8f" : "#fbbf24"
+                                font.pixelSize: 11
+                                font.bold: true
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        ComboBox {
+                            id: modelRootCategoryCombo
+                            Layout.fillWidth: true
+                            model: root.modelRootCategoryOptions()
+                            textRole: "label"
+                            valueRole: "id"
+                            implicitHeight: 26
+                            onActivated: root.pendingModelRootCategory = currentValue || ""
+                        }
+
+                        Button {
+                            text: "Add Root"
+                            enabled: !root.executionRunning
+                            implicitHeight: 26
+                            onClicked: {
+                                root.pendingModelRootCategory = modelRootCategoryCombo.currentValue || ""
+                                modelRootDialog.open()
+                            }
+                        }
+                    }
+
+                    ListView {
+                        id: modelRootList
+
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.min(108, contentHeight)
+                        clip: true
+                        model: root.modelCatalog ? root.modelCatalog.roots : []
+
+                        delegate: Rectangle {
+                            id: modelRootRow
+
+                            required property var modelData
+
+                            width: modelRootList.width
+                            height: 34
+                            radius: 4
+                            color: modelRootRow.modelData.exists ? "#252a30" : "#332020"
+                            border.color: modelRootRow.modelData.exists ? "#3e3e3e" : "#7a3030"
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 4
+                                spacing: 6
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 0
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: (modelRootRow.modelData.categoryId !== "" ? modelRootRow.modelData.categoryId : modelRootRow.modelData.label)
+                                        color: "#ffffff"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: modelRootRow.modelData.path
+                                        color: modelRootRow.modelData.exists ? "#9fb5d8" : "#ffb4b4"
+                                        font.pixelSize: 9
+                                        elide: Text.ElideMiddle
+                                    }
+                                }
+
+                                Button {
+                                    text: "Remove"
+                                    visible: modelRootRow.modelData.label !== "Project models"
+                                    enabled: !root.executionRunning
+                                    implicitHeight: 22
+                                    onClicked: root.removeModelRoot(modelRootRow.modelData)
+                                }
+                            }
+                        }
+
+                        ScrollBar.vertical: ScrollBar {}
+                    }
+
+                    TextField {
+                        id: assetSearchField
+
+                        Layout.fillWidth: true
+                        placeholderText: "Search assets"
+                        text: root.assetSearchText
+                        color: "#ffffff"
                         font.pixelSize: 12
-                        wrapMode: Text.Wrap
+                        selectByMouse: true
+                        onTextChanged: root.assetSearchText = text
+
+                        background: Rectangle {
+                            color: "#1e1e1e"
+                            radius: 4
+                            border.color: assetSearchField.activeFocus ? "#4a9eff" : "#404040"
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Label {
+                            text: root.assetCategoryFilter === "" ? "All categories" : root.modelCategoryLabel(root.assetCategoryFilter)
+                            color: "#aaaaaa"
+                            font.pixelSize: 11
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
+
+                        Button {
+                            text: "All"
+                            implicitHeight: 24
+                            enabled: root.assetCategoryFilter !== ""
+                            onClicked: root.assetCategoryFilter = ""
+                        }
+                    }
+
+                    ListView {
+                        id: modelAssetList
+
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.min(180, contentHeight)
+                        clip: true
+                        model: root.modelCatalog ? root.modelCatalog.categories : []
+
+                        delegate: Rectangle {
+                            id: modelCategoryRow
+
+                            required property var modelData
+
+                            width: modelAssetList.width
+                            height: categoryLayout.implicitHeight + 14
+                            radius: 4
+                            color: root.assetCategoryFilter === modelCategoryRow.modelData.id ? "#343a46" : "#2d2d2d"
+                            border.color: root.assetCategoryFilter === modelCategoryRow.modelData.id ? "#4a9eff" : "#3e3e3e"
+
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: root.assetCategoryFilter = modelCategoryRow.modelData.id
+                            }
+
+                            ColumnLayout {
+                                id: categoryLayout
+
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                spacing: 3
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+
+                                    Label {
+                                        text: modelCategoryRow.modelData.label
+                                        color: "#ffffff"
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Label {
+                                        text: modelCategoryRow.modelData.count
+                                        color: modelCategoryRow.modelData.count > 0 ? "#5fbf7a" : "#777777"
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                    }
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: {
+                                        const resources = modelCategoryRow.modelData.resources || []
+                                        if (resources.length === 0) {
+                                            return "No local models found"
+                                        }
+                                        const names = []
+                                        const limit = Math.min(resources.length, 2)
+                                        for (let i = 0; i < limit; ++i) {
+                                            names.push(resources[i].name)
+                                        }
+                                        return names.join(", ") + (resources.length > limit ? " +" + (resources.length - limit) : "")
+                                    }
+                                    color: "#aaaaaa"
+                                    font.pixelSize: 10
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+
+                        ScrollBar.vertical: ScrollBar {}
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Label {
+                            text: root.filteredModelResources().length + " matching assets"
+                            color: "#cccccc"
+                            font.pixelSize: 11
+                            font.bold: true
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    ListView {
+                        id: modelResourceList
+
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        model: root.filteredModelResources()
+
+                        delegate: Rectangle {
+                            id: modelResourceRow
+
+                            required property var modelData
+
+                            width: modelResourceList.width
+                            height: resourceLayout.implicitHeight + 14
+                            radius: 4
+                            color: "#252a30"
+                            border.color: modelResourceRow.modelData.external ? "#4f5d75" : "#3e3e3e"
+
+                            ColumnLayout {
+                                id: resourceLayout
+
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                spacing: 3
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+
+                                    Label {
+                                        text: modelResourceRow.modelData.name
+                                        color: "#ffffff"
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+
+                                    Label {
+                                        text: modelResourceRow.modelData.family
+                                        color: modelResourceRow.modelData.family === "vision" ? "#7dd3fc" : "#a7f3d0"
+                                        font.pixelSize: 10
+                                    }
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: modelResourceRow.modelData.categoryLabel + " | "
+                                          + modelResourceRow.modelData.format + " | "
+                                          + modelResourceRow.modelData.sizeText
+                                    color: "#aaaaaa"
+                                    font.pixelSize: 10
+                                    elide: Text.ElideRight
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: modelResourceRow.modelData.path
+                                    color: modelResourceRow.modelData.external ? "#9fb5d8" : "#777777"
+                                    font.pixelSize: 10
+                                    elide: Text.ElideMiddle
+                                }
+                            }
+                        }
+
+                        ScrollBar.vertical: ScrollBar {}
                     }
                 }
             }
@@ -1026,15 +2181,234 @@ ApplicationWindow {
             Component {
                 id: workflowsPanelComponent
 
-                Rectangle {
-                    color: "transparent"
+                ColumnLayout {
+                    spacing: 8
 
-                    Text {
-                        anchors.fill: parent
-                        text: "Workflow browser will live here after multi-document and project-library support are ready."
-                        color: "#777777"
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Label {
+                            text: "Workflow Templates"
+                            color: "#cccccc"
+                            font.bold: true
+                            Layout.fillWidth: true
+                        }
+
+                        Button {
+                            text: "Reload"
+                            enabled: !root.executionRunning
+                            implicitHeight: 24
+                            onClicked: root.reloadWorkflowTemplates()
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 48
+                        radius: 4
+                        color: "#2d2d2d"
+                        border.color: "#3e3e3e"
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 2
+
+                            Label {
+                                text: (root.workflowTemplates ? root.workflowTemplates.summary.templateCount || 0 : 0) + " templates"
+                                color: "#ffffff"
+                                font.bold: true
+                                font.pixelSize: 13
+                            }
+
+                            Label {
+                                text: (root.workflowTemplates ? root.workflowTemplates.summary.heavyCount || 0 : 0) + " heavy workflows are marked for deliberate testing"
+                                color: "#aaaaaa"
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+                    }
+
+                    TextField {
+                        id: workflowTemplateSearchField
+
+                        Layout.fillWidth: true
+                        placeholderText: "Search templates"
+                        text: root.workflowTemplateSearchText
+                        color: "#ffffff"
                         font.pixelSize: 12
-                        wrapMode: Text.Wrap
+                        selectByMouse: true
+                        onTextChanged: root.workflowTemplateSearchText = text
+
+                        background: Rectangle {
+                            color: "#1e1e1e"
+                            radius: 4
+                            border.color: workflowTemplateSearchField.activeFocus ? "#4a9eff" : "#404040"
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Label {
+                            text: root.workflowTemplateCategoryLabel(root.workflowTemplateCategoryFilter)
+                            color: "#aaaaaa"
+                            font.pixelSize: 11
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
+
+                        Button {
+                            text: "All"
+                            implicitHeight: 24
+                            enabled: root.workflowTemplateCategoryFilter !== ""
+                            onClicked: root.workflowTemplateCategoryFilter = ""
+                        }
+                    }
+
+                    ListView {
+                        id: workflowTemplateCategoryList
+
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.min(132, contentHeight)
+                        clip: true
+                        model: root.workflowTemplates ? root.workflowTemplates.categories : []
+
+                        delegate: Rectangle {
+                            id: templateCategoryRow
+
+                            required property var modelData
+
+                            width: workflowTemplateCategoryList.width
+                            height: 30
+                            radius: 4
+                            color: root.workflowTemplateCategoryFilter === templateCategoryRow.modelData.id ? "#343a46" : "#2d2d2d"
+                            border.color: root.workflowTemplateCategoryFilter === templateCategoryRow.modelData.id ? "#4a9eff" : "#3e3e3e"
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+
+                                Label {
+                                    text: templateCategoryRow.modelData.label
+                                    color: "#ffffff"
+                                    font.pixelSize: 11
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                }
+
+                                Label {
+                                    text: templateCategoryRow.modelData.count
+                                    color: "#aaaaaa"
+                                    font.pixelSize: 10
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: root.workflowTemplateCategoryFilter = templateCategoryRow.modelData.id
+                            }
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.filteredWorkflowTemplates().length + " matching templates"
+                        color: "#cccccc"
+                        font.pixelSize: 11
+                        font.bold: true
+                    }
+
+                    ListView {
+                        id: workflowTemplateList
+
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        model: root.filteredWorkflowTemplates()
+
+                        delegate: Rectangle {
+                            id: workflowTemplateRow
+
+                            required property var modelData
+                            property var readiness: root.templateReadiness(workflowTemplateRow.modelData)
+
+                            width: workflowTemplateList.width
+                            height: templateLayout.implicitHeight + 16
+                            radius: 4
+                            color: workflowTemplateRow.readiness.status === "missing" ? "#332020"
+                                   : (workflowTemplateRow.readiness.status === "warning" ? "#302a22" : "#2d2d2d")
+                            border.color: workflowTemplateRow.readiness.status === "missing" ? "#7a3030"
+                                          : (workflowTemplateRow.readiness.status === "warning" ? "#6f6226" : "#3e3e3e")
+
+                            ColumnLayout {
+                                id: templateLayout
+
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                spacing: 4
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+
+                                    Label {
+                                        text: workflowTemplateRow.modelData.title
+                                        color: "#ffffff"
+                                        font.bold: true
+                                        font.pixelSize: 12
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+
+                                    Label {
+                                        text: workflowTemplateRow.readiness.status === "missing" ? "needs models"
+                                              : (workflowTemplateRow.modelData.heavy ? "heavy" : workflowTemplateRow.modelData.family)
+                                        color: root.templateReadinessColor(workflowTemplateRow.readiness.status)
+                                        font.pixelSize: 10
+                                    }
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: workflowTemplateRow.modelData.description
+                                    color: "#aaaaaa"
+                                    font.pixelSize: 10
+                                    wrapMode: Text.Wrap
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Label {
+                                        text: workflowTemplateRow.readiness.text + " | "
+                                              + workflowTemplateRow.modelData.nodeCount + " nodes, "
+                                              + workflowTemplateRow.modelData.connectionCount + " links"
+                                        color: "#777777"
+                                        font.pixelSize: 10
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Button {
+                                        text: "Load"
+                                        enabled: !root.executionRunning
+                                        implicitHeight: 24
+                                        onClicked: root.loadWorkflowTemplate(workflowTemplateRow.modelData)
+                                    }
+                                }
+                            }
+                        }
+
+                        ScrollBar.vertical: ScrollBar {}
                     }
                 }
             }
@@ -1184,12 +2558,14 @@ ApplicationWindow {
                             required property var modelData
 
                             width: historyList.width
-                            height: 92
+                            height: historyLayout.implicitHeight + 16
                             radius: 4
-                            color: "#2d2d2d"
-                            border.color: "#3e3e3e"
+                            color: historyRow.modelData.status === "failed" ? "#332020" : "#2d2d2d"
+                            border.color: historyRow.modelData.status === "failed" ? "#7a3030" : "#3e3e3e"
 
                             ColumnLayout {
+                                id: historyLayout
+
                                 anchors.fill: parent
                                 anchors.margins: 8
                                 spacing: 3
@@ -1237,6 +2613,30 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                 }
 
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    visible: historyRow.modelData.failedNodeId !== ""
+                                    spacing: 6
+
+                                    Label {
+                                        text: "Failed: "
+                                              + (historyRow.modelData.failedNodeTitle !== ""
+                                                 ? historyRow.modelData.failedNodeTitle
+                                                 : historyRow.modelData.failedNodeId)
+                                        color: "#ffb4b4"
+                                        font.pixelSize: 10
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+
+                                    Button {
+                                        text: "Focus"
+                                        enabled: !root.executionRunning
+                                        implicitHeight: 22
+                                        onClicked: root.focusNode(historyRow.modelData.failedNodeId)
+                                    }
+                                }
+
                                 Label {
                                     text: historyRow.modelData.message
                                     visible: historyRow.modelData.message !== ""
@@ -1245,10 +2645,116 @@ ApplicationWindow {
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
                                 }
+
+                                Button {
+                                    text: "Diagnostics"
+                                    visible: historyRow.modelData.diagnosticCount > 0
+                                    enabled: historyRow.modelData.diagnostics && historyRow.modelData.diagnostics.length > 0
+                                    implicitHeight: 22
+                                    Layout.fillWidth: true
+                                    onClicked: root.showHistoryDiagnostics(historyRow.modelData)
+                                }
                             }
                         }
 
                         ScrollBar.vertical: ScrollBar {}
+                    }
+                }
+            }
+
+            Component {
+                id: resultsPanelComponent
+
+                ColumnLayout {
+                    spacing: 8
+
+                    Label {
+                        text: "Latest Result"
+                        color: "#cccccc"
+                        font.bold: true
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: resultLayout.implicitHeight + 18
+                        radius: 4
+                        color: root.latestExecutionRecord() && root.latestExecutionRecord().status === "failed" ? "#332020" : "#2d2d2d"
+                        border.color: root.latestExecutionRecord() && root.latestExecutionRecord().status === "failed" ? "#7a3030" : "#3e3e3e"
+
+                        ColumnLayout {
+                            id: resultLayout
+
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            spacing: 5
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: root.latestExecutionRecord() ? root.latestExecutionRecord().title : "No runs yet"
+                                color: "#ffffff"
+                                font.bold: true
+                                font.pixelSize: 13
+                                elide: Text.ElideRight
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: root.latestExecutionRecord()
+                                      ? root.latestExecutionRecord().status + " | " + root.latestExecutionRecord().durationText
+                                        + " | " + root.latestExecutionRecord().diagnosticCount + " diagnostics"
+                                      : "Run a workflow to see the latest result."
+                                color: root.latestExecutionRecord() ? root.statusColor(root.latestExecutionRecord().status) : "#777777"
+                                font.pixelSize: 11
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                visible: root.latestExecutionRecord() && root.latestExecutionRecord().failedNodeId !== ""
+                                text: root.latestExecutionRecord()
+                                      ? "Failed node: " + (root.latestExecutionRecord().failedNodeTitle !== ""
+                                                          ? root.latestExecutionRecord().failedNodeTitle
+                                                          : root.latestExecutionRecord().failedNodeId)
+                                      : ""
+                                color: "#ffb4b4"
+                                font.pixelSize: 11
+                                elide: Text.ElideRight
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                visible: root.latestExecutionRecord() !== null
+
+                                Button {
+                                    text: "Rerun"
+                                    enabled: !root.executionRunning && root.latestExecutionRecord() !== null
+                                    Layout.fillWidth: true
+                                    onClicked: root.rerunHistoryItem(root.latestExecutionRecord())
+                                }
+
+                                Button {
+                                    text: "Focus"
+                                    enabled: !root.executionRunning
+                                             && root.latestExecutionRecord() !== null
+                                             && root.latestExecutionRecord().failedNodeId !== ""
+                                    Layout.fillWidth: true
+                                    onClicked: root.focusNode(root.latestExecutionRecord().failedNodeId)
+                                }
+                            }
+
+                            Button {
+                                Layout.fillWidth: true
+                                text: "Open Diagnostics"
+                                visible: root.latestExecutionRecord() && root.latestExecutionRecord().diagnosticCount > 0
+                                enabled: root.latestExecutionRecord()
+                                         && root.latestExecutionRecord().diagnostics
+                                         && root.latestExecutionRecord().diagnostics.length > 0
+                                onClicked: root.showHistoryDiagnostics(root.latestExecutionRecord())
+                            }
+                        }
                     }
                 }
             }
@@ -1344,11 +2850,31 @@ ApplicationWindow {
                         && canvas.hoveredPort.isInput !== canvas.connectStartPort.isInput) {
                     const fromPort = canvas.connectStartPort.isInput ? canvas.hoveredPort : canvas.connectStartPort
                     const toPort = canvas.connectStartPort.isInput ? canvas.connectStartPort : canvas.hoveredPort
-                    root.connectionModel.addConnection(fromPort.nodeId, fromPort.portIndex, toPort.nodeId, toPort.portIndex)
+                    root.addConnectionWithUndo(fromPort.nodeId, fromPort.portIndex, toPort.nodeId, toPort.portIndex)
                 }
 
                 canvas.connectStartPort = null
                 canvas.hoveredPort = null
+            }
+
+            function beginEditSnapshot() {
+                return root.currentWorkflowSnapshot()
+            }
+
+            function commitEditSnapshot(label, beforeSnapshot) {
+                root.commitWorkflowEdit(label, beforeSnapshot)
+            }
+
+            function deleteNodeWithUndo(nodeId) {
+                root.deleteNodeWithUndo(nodeId)
+            }
+
+            function disconnectPortWithUndo(nodeId, portIndex, isInput) {
+                root.disconnectPortWithUndo(nodeId, portIndex, isInput)
+            }
+
+            function updateNodeParamWithUndo(nodeId, paramName, value) {
+                root.updateNodeParamWithUndo(nodeId, paramName, value)
             }
 
             function canConnectTypes(sourceType, targetType) {
@@ -1367,9 +2893,16 @@ ApplicationWindow {
                 case "LATENT": return "#a78bfa"
                 case "CONDITIONING": return "#fbbf24"
                 case "MODEL": return "#34d399"
+                case "VISION_MODEL": return "#2dd4bf"
                 case "CLIP": return "#60a5fa"
                 case "VAE": return "#f472b6"
                 case "MASK": return "#9ca3af"
+                case "DETECTION_LIST": return "#38bdf8"
+                case "SEGMENTATION": return "#22c55e"
+                case "MASK_LIST": return "#86efac"
+                case "POSE_KEYPOINTS": return "#f97316"
+                case "TEXT_RESULT": return "#c084fc"
+                case "EMBEDDING": return "#14b8a6"
                 case "NUMBER": return "#e5e7eb"
                 case "STRING": return "#d1d5db"
                 default: return "#ffffff"
@@ -1405,13 +2938,28 @@ ApplicationWindow {
                 }
 
                 const newNodeId = "node_" + canvas.nodeIdCounter++
+                const before = root.currentWorkflowSnapshot()
                 root.nodeModel.addNodeFromDefinition(newNodeId, typeDef.id, scenePos.x, scenePos.y)
+                root.commitWorkflowEdit("Add Node", before)
                 canvas.selectedNodeId = newNodeId
                 canvas.selectedNodeX = scenePos.x
                 canvas.selectedNodeY = scenePos.y
             }
 
+            function openNodeSearchAt(viewX, viewY) {
+                const scenePos = canvas.viewToScene(viewX, viewY)
+                nodeSearchPopup.popupAt(viewX, viewY, scenePos, canvas.nodeTypes)
+            }
+
             Component.onCompleted: canvas.updateStatus()
+
+            NodeMenu {
+                id: nodeSearchPopup
+                parent: canvas
+                onNodeSelected: function(typeDef, scenePos) {
+                    canvas.createNode(typeDef, scenePos)
+                }
+            }
 
             Menu {
                 id: canvasContextMenu
@@ -1440,6 +2988,15 @@ ApplicationWindow {
                     color: "#2d2d2d"
                     border.color: "#404040"
                     radius: 4
+                }
+
+                MenuItem {
+                    text: "Search Nodes..."
+                    width: canvasContextMenu.menuWidth
+                    implicitHeight: 28
+                    onTriggered: canvas.openNodeSearchAt(
+                                     Math.max(0, Math.min(canvas.width - 20, (canvasContextMenu.clickScenePos.x - canvas.contentX) * canvas.scaleFactor)),
+                                     Math.max(0, Math.min(canvas.height - 20, (canvasContextMenu.clickScenePos.y - canvas.contentY) * canvas.scaleFactor)))
                 }
 
                 Component {
@@ -1744,6 +3301,7 @@ ApplicationWindow {
                         executionMessage: nodeDelegate.model.executionMessage
                         canvasContext: canvas
                         dataTypeRegistry: root.dataTypeRegistry
+                        modelCatalog: root.modelCatalog
                         nodeModel: root.nodeModel
                         connectionModel: root.connectionModel
                         graphExecutor: root.graphExecutor
@@ -1883,11 +3441,10 @@ ApplicationWindow {
                             nodeId: canvas.selectedNodeId
                             param: paramRow.modelData
                             showLabel: true
+                            modelCatalog: root.modelCatalog
 
                             onValueEdited: function(editedNodeId, paramName, value) {
-                                if (root.nodeModel && editedNodeId !== "") {
-                                    root.nodeModel.updateNodeParam(editedNodeId, paramName, value)
-                                }
+                                root.updateNodeParamWithUndo(editedNodeId, paramName, value)
                             }
                         }
 
@@ -1907,7 +3464,14 @@ ApplicationWindow {
 
         onAccepted: {
             const saved = root.saveWorkflowTo(selectedFile)
-            if (saved && root.runPendingSnapshotAfterSave) {
+            if (saved && root.pendingCloseAfterSave) {
+                const tabId = root.pendingCloseTabId
+                root.clearPendingCloseWorkflowTab()
+                Qt.callLater(function() { root.closeWorkflowTab(tabId) })
+            } else if (!saved && root.pendingCloseAfterSave) {
+                root.clearPendingCloseWorkflowTab()
+                statusLabel.text = "Save failed"
+            } else if (saved && root.runPendingSnapshotAfterSave) {
                 root.runPendingSnapshotAfterSave = false
                 Qt.callLater(root.continuePendingSnapshotRun)
             } else if (!saved && root.runPendingSnapshotAfterSave) {
@@ -1916,7 +3480,10 @@ ApplicationWindow {
         }
 
         onRejected: {
-            if (root.runPendingSnapshotAfterSave) {
+            if (root.pendingCloseAfterSave) {
+                root.clearPendingCloseWorkflowTab()
+                statusLabel.text = "Close canceled"
+            } else if (root.runPendingSnapshotAfterSave) {
                 root.requeuePendingSnapshotRun()
                 statusLabel.text = "Save canceled"
             }
@@ -1931,6 +3498,76 @@ ApplicationWindow {
 
         onAccepted: {
             root.loadWorkflowFrom(selectedFile)
+        }
+    }
+
+    FolderDialog {
+        id: modelRootDialog
+        title: "Select Model Folder"
+
+        onAccepted: {
+            root.addModelRoot(root.pendingModelRootCategory, selectedFolder)
+        }
+    }
+
+    Dialog {
+        id: closeWorkflowDialog
+
+        title: "Close Workflow"
+        anchors.centerIn: parent
+        width: Math.min(root.width - 80, 440)
+        modal: true
+        closePolicy: Popup.NoAutoClose
+        standardButtons: Dialog.NoButton
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            Label {
+                Layout.fillWidth: true
+                text: "Save changes to " + root.workflowTabTitle(root.pendingCloseTabId) + " before closing?"
+                color: "#ffffff"
+                font.bold: true
+                wrapMode: Text.Wrap
+            }
+
+            Label {
+                Layout.fillWidth: true
+                text: "Unsaved workflow changes will be lost if you discard them."
+                color: "#bbbbbb"
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+
+                Item {
+                    Layout.fillWidth: true
+                }
+
+                Button {
+                    text: "Cancel"
+                    onClicked: {
+                        root.clearPendingCloseWorkflowTab()
+                        closeWorkflowDialog.close()
+                    }
+                }
+
+                Button {
+                    text: "Discard"
+                    palette.button: "#7a3030"
+                    palette.buttonText: "#ffffff"
+                    onClicked: root.discardAndClosePendingWorkflowTab()
+                }
+
+                Button {
+                    text: "Save"
+                    palette.button: "#4a9eff"
+                    palette.buttonText: "#ffffff"
+                    onClicked: root.saveAndClosePendingWorkflowTab()
+                }
+            }
         }
     }
 
@@ -1988,11 +3625,32 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
-        root.ensureWorkflowTabs()
+        root.bindCurrentDocumentObjects()
         root.syncRuntimeDocumentId()
         root.refreshSchemaDiagnostics()
+        root.refreshModelDiagnostics()
         if (root.diagnosticCount > 0) {
             statusLabel.text = "Diagnostics available: " + root.diagnosticCount
+        }
+    }
+
+    Connections {
+        target: root.documentManager
+
+        function onCurrentDocumentChanged() {
+            root.bindCurrentDocumentObjects()
+        }
+
+        function onUndoStateChanged() {
+            root.syncAfterWorkflowHistoryChange()
+        }
+    }
+
+    Connections {
+        target: root.modelCatalog
+
+        function onCatalogChanged() {
+            root.refreshModelDiagnostics()
         }
     }
 
@@ -2009,6 +3667,8 @@ ApplicationWindow {
                 root.prepareExecution(root.buildExecutionItem("Run"))
             }
             root.suppressNextExecutionError = false
+            root.lastFailedNodeId = ""
+            root.lastFailedNodeMessage = ""
             root.clearRuntimeDiagnostics()
             statusLabel.text = "Executing workflow..."
         }
@@ -2018,6 +3678,7 @@ ApplicationWindow {
             root.setRuntimeDiagnostics("Validation", issues)
             statusLabel.text = "Validation failed. Issues: " + issues.length
             root.recordExecutionResult("failed", "Validation failed. Issues: " + issues.length, 0)
+            root.focusFirstFailedNode(false)
             root.openDiagnostics("Validation Issues")
         }
 
@@ -2028,9 +3689,16 @@ ApplicationWindow {
                 return
             }
             root.setExecutionDiagnostic(errorMsg)
-            statusLabel.text = "Execution failed"
+            const oom = root.isOutOfMemoryMessage(errorMsg)
+            statusLabel.text = oom ? "Execution failed: GPU out of memory" : "Execution failed"
             root.recordExecutionResult("failed", errorMsg, 0)
-            root.openDiagnostics("Execution Error")
+            if (oom) {
+                root.refreshBackendStatusDiagnostics(false)
+                root.openDiagnostics("GPU Memory Error")
+            } else {
+                root.openDiagnostics("Execution Error")
+            }
+            root.focusFirstFailedNode(false)
         }
 
         function onExecutionFinished(order) {
@@ -2049,6 +3717,13 @@ ApplicationWindow {
             const source = diagnostic && diagnostic.source ? diagnostic.source : "Runtime"
             root.appendRuntimeDiagnostic(source, diagnostic)
         }
+
+        function onNodeStateChanged(nodeId, state, message) {
+            if (state === "failed") {
+                root.lastFailedNodeId = nodeId || ""
+                root.lastFailedNodeMessage = message || ""
+            }
+        }
     }
 
     Connections {
@@ -2057,6 +3732,158 @@ ApplicationWindow {
         function onNodeContentChanged(nodeId) {
             if (nodeId === "" || nodeId === canvas.selectedNodeId) {
                 root.refreshSelectedNodeData()
+            }
+        }
+    }
+
+    Dialog {
+        id: backendStatusDialog
+
+        title: "Runtime"
+        standardButtons: Dialog.Ok
+        anchors.centerIn: parent
+        width: Math.min(root.width - 80, 820)
+        height: Math.min(root.height - 120, 560)
+        modal: true
+
+        contentItem: ColumnLayout {
+            spacing: 10
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: "Backend policy: " + root.backendPolicyLabel(root.documentManager ? root.documentManager.backendReleasePolicy : "keep_loaded")
+                        color: "#ffffff"
+                        font.bold: true
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.backendStatuses.length + " workflow runtime(s)"
+                        color: "#aaaaaa"
+                        font.pixelSize: 11
+                    }
+                }
+
+                Button {
+                    text: "Refresh"
+                    enabled: !root.anyWorkflowRunning()
+                    onClicked: root.refreshBackendStatusDiagnostics(false)
+                }
+
+                Button {
+                    text: "Free GPU"
+                    enabled: !root.anyWorkflowRunning()
+                    onClicked: root.freeGpuMemory()
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: "#3e3e3e"
+            }
+
+            ListView {
+                id: backendStatusList
+
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: root.backendStatuses
+
+                delegate: Rectangle {
+                    id: backendStatusRow
+
+                    required property var modelData
+
+                    width: backendStatusList.width
+                    height: backendStatusLayout.implicitHeight + 18
+                    radius: 4
+                    color: "#282828"
+                    border.color: "#454545"
+
+                    ColumnLayout {
+                        id: backendStatusLayout
+
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        spacing: 5
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Label {
+                                text: "tab " + backendStatusRow.modelData.tabId
+                                color: "#888888"
+                                font.pixelSize: 11
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: backendStatusRow.modelData.title || "Untitled"
+                                color: "#ffffff"
+                                font.bold: true
+                                elide: Text.ElideRight
+                            }
+
+                            Label {
+                                text: root.backendStateLabel(backendStatusRow.modelData)
+                                color: root.backendStateColor(backendStatusRow.modelData)
+                                font.pixelSize: 11
+                                font.bold: true
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.backendCudaSummary(backendStatusRow.modelData)
+                            color: "#cccccc"
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.backendMemorySummary(backendStatusRow.modelData)
+                            color: "#bbbbbb"
+                            font.pixelSize: 11
+                            wrapMode: Text.Wrap
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: root.backendCacheSummary(backendStatusRow.modelData)
+                                color: "#999999"
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                            }
+
+                            Label {
+                                text: root.backendPolicyLabel(backendStatusRow.modelData.releasePolicy)
+                                color: "#999999"
+                                font.pixelSize: 10
+                            }
+                        }
+                    }
+                }
+
+                ScrollBar.vertical: ScrollBar {}
             }
         }
     }
@@ -2077,6 +3904,9 @@ ApplicationWindow {
             Label {
                 Layout.fillWidth: true
                 text: root.diagnosticCount + " issue(s)"
+                      + "  |  " + root.diagnosticErrorCount + " error"
+                      + ", " + root.diagnosticWarningCount + " warning"
+                      + ", " + root.diagnosticInfoCount + " info"
                 color: root.diagnosticsHaveErrors ? "#ff8f8f" : "#cccccc"
                 font.bold: true
             }
@@ -2097,8 +3927,8 @@ ApplicationWindow {
                     width: diagnosticsList.width
                     height: diagnosticLayout.implicitHeight + 16
                     radius: 4
-                    color: diagnosticRow.modelData.severity === "error" ? "#332020" : "#302f22"
-                    border.color: diagnosticRow.modelData.severity === "error" ? "#7a3030" : "#6f6226"
+                    color: root.diagnosticRowColor(diagnosticRow.modelData.severity)
+                    border.color: root.diagnosticBorderColor(diagnosticRow.modelData.severity)
 
                     ColumnLayout {
                         id: diagnosticLayout
@@ -2123,7 +3953,14 @@ ApplicationWindow {
 
                             Label {
                                 text: diagnosticRow.modelData.severity
-                                color: diagnosticRow.modelData.severity === "error" ? "#ff8f8f" : "#fbbf24"
+                                color: root.diagnosticSeverityColor(diagnosticRow.modelData.severity)
+                                font.pixelSize: 11
+                            }
+
+                            Label {
+                                text: diagnosticRow.modelData.category
+                                visible: diagnosticRow.modelData.category !== ""
+                                color: "#cccccc"
                                 font.pixelSize: 11
                             }
 
@@ -2138,6 +3975,14 @@ ApplicationWindow {
                                 font.pixelSize: 10
                                 elide: Text.ElideRight
                             }
+
+                            Button {
+                                text: "Select"
+                                visible: diagnosticRow.modelData.nodeId !== ""
+                                enabled: !root.executionRunning
+                                implicitHeight: 22
+                                onClicked: root.focusNode(diagnosticRow.modelData.nodeId)
+                            }
                         }
 
                         TextArea {
@@ -2150,6 +3995,23 @@ ApplicationWindow {
                             wrapMode: TextEdit.Wrap
                             padding: 0
                             implicitHeight: Math.max(24, contentHeight + 4)
+
+                            background: Rectangle {
+                                color: "transparent"
+                            }
+                        }
+
+                        TextArea {
+                            Layout.fillWidth: true
+                            visible: diagnosticRow.modelData.action !== ""
+                            readOnly: true
+                            selectByMouse: true
+                            text: "Next: " + diagnosticRow.modelData.action
+                            color: "#c7d2fe"
+                            font.pixelSize: 11
+                            wrapMode: TextEdit.Wrap
+                            padding: 0
+                            implicitHeight: visible ? Math.max(20, contentHeight + 4) : 0
 
                             background: Rectangle {
                                 color: "transparent"
@@ -2181,6 +4043,111 @@ ApplicationWindow {
                             wrapMode: TextEdit.Wrap
                             padding: 0
                             implicitHeight: visible ? Math.max(18, contentHeight + 4) : 0
+
+                            background: Rectangle {
+                                color: "transparent"
+                            }
+                        }
+                    }
+                }
+
+                ScrollBar.vertical: ScrollBar {}
+            }
+        }
+    }
+
+    Dialog {
+        id: historyDiagnosticsDialog
+
+        title: root.historyDiagnosticTitle
+        standardButtons: Dialog.Ok
+        anchors.centerIn: parent
+        width: Math.min(root.width - 80, 720)
+        height: Math.min(root.height - 120, 500)
+        modal: true
+
+        contentItem: ColumnLayout {
+            spacing: 10
+
+            Label {
+                Layout.fillWidth: true
+                text: root.historyDiagnosticPreview.length + " captured issue(s)"
+                color: "#cccccc"
+                font.bold: true
+            }
+
+            ListView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: root.historyDiagnosticPreview
+
+                delegate: Rectangle {
+                    id: historyDiagnosticRow
+
+                    required property var modelData
+
+                    width: ListView.view ? ListView.view.width : 0
+                    height: historyDiagnosticLayout.implicitHeight + 16
+                    radius: 4
+                    color: root.diagnosticRowColor(historyDiagnosticRow.modelData.severity)
+                    border.color: root.diagnosticBorderColor(historyDiagnosticRow.modelData.severity)
+
+                    ColumnLayout {
+                        id: historyDiagnosticLayout
+
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        spacing: 4
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Label {
+                                text: historyDiagnosticRow.modelData.source
+                                color: "#ffffff"
+                                font.bold: true
+                                font.pixelSize: 12
+                            }
+
+                            Label {
+                                text: historyDiagnosticRow.modelData.severity
+                                color: root.diagnosticSeverityColor(historyDiagnosticRow.modelData.severity)
+                                font.pixelSize: 11
+                            }
+
+                            Label {
+                                text: historyDiagnosticRow.modelData.nodeId
+                                visible: historyDiagnosticRow.modelData.nodeId !== ""
+                                color: "#aaaaaa"
+                                font.pixelSize: 10
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                            }
+
+                            Button {
+                                text: "Select"
+                                visible: historyDiagnosticRow.modelData.nodeId !== ""
+                                enabled: !root.executionRunning
+                                implicitHeight: 22
+                                onClicked: root.focusNode(historyDiagnosticRow.modelData.nodeId)
+                            }
+                        }
+
+                        TextArea {
+                            Layout.fillWidth: true
+                            text: historyDiagnosticRow.modelData.message
+                            readOnly: true
+                            selectByMouse: true
+                            color: "#dddddd"
+                            font.pixelSize: 12
+                            wrapMode: TextEdit.Wrap
+                            padding: 0
+                            implicitHeight: Math.max(24, contentHeight + 4)
 
                             background: Rectangle {
                                 color: "transparent"

@@ -284,7 +284,230 @@
           { "name": "VAE", "type": "VAE" }
         ],
         "params": [
-          { "name": "ckpt_name", "type": "STRING", "value": "python_backend/models/v1-5-pruned-emaonly-fp16.safetensors" }
+          { "name": "ckpt_name", "type": "MODEL_RESOURCE", "modelCategory": "checkpoint", "value": "auto" }
+        ]
+      },
+      {
+        "id": "LoadVAE",
+        "title": "Load VAE",
+        "runtime": { "backend": "python", "executor": "LoadVAE", "terminal": false, "preview": false, "cache": true },
+        "inputs": [],
+        "outputs": [
+          { "name": "VAE", "type": "VAE" }
+        ],
+        "params": [
+          { "name": "vae_name", "type": "MODEL_RESOURCE", "modelCategory": "vae", "value": "auto" }
+        ]
+      },
+      {
+        "id": "LoadCLIP",
+        "title": "Load CLIP",
+        "runtime": { "backend": "python", "executor": "LoadCLIP", "terminal": false, "preview": false, "cache": true },
+        "inputs": [],
+        "outputs": [
+          { "name": "CLIP", "type": "CLIP" }
+        ],
+        "params": [
+          { "name": "clip_name", "type": "MODEL_RESOURCE", "modelCategory": "clip", "value": "auto" }
+        ]
+      },
+      {
+        "id": "LoadControlNet",
+        "title": "Load ControlNet",
+        "runtime": { "backend": "python", "executor": "LoadControlNet", "terminal": false, "preview": false, "cache": true },
+        "inputs": [],
+        "outputs": [
+          { "name": "CONTROL_NET", "type": "CONTROL_NET" }
+        ],
+        "params": [
+          { "name": "controlnet_name", "type": "MODEL_RESOURCE", "modelCategory": "controlnet", "value": "auto" }
+        ]
+      },
+      {
+        "id": "LoadFluxModel",
+        "title": "Load Flux Model",
+        "runtime": { "backend": "python", "executor": "LoadFluxModel", "terminal": false, "preview": false, "cache": true },
+        "inputs": [],
+        "outputs": [
+          { "name": "MODEL", "type": "MODEL" }
+        ],
+        "params": [
+          { "name": "model_name", "type": "MODEL_RESOURCE", "modelCategory": "flux_model", "value": "auto" },
+          { "name": "weight_dtype", "type": "ENUM", "value": 0, "options": ["auto", "fp16", "bf16", "fp8", "fp32"] },
+          { "name": "memory_mode", "type": "ENUM", "value": 0, "options": ["auto", "model_cpu_offload", "sequential_cpu_offload", "full_gpu", "cpu"] }
+        ]
+      },
+      {
+        "id": "LoadFluxDualCLIP",
+        "title": "Load Flux Text Encoders",
+        "runtime": { "backend": "python", "executor": "LoadFluxDualCLIP", "terminal": false, "preview": false, "cache": true },
+        "inputs": [],
+        "outputs": [
+          { "name": "CLIP", "type": "CLIP" }
+        ],
+        "params": [
+          { "name": "clip_l_name", "type": "MODEL_RESOURCE", "modelCategory": "flux_text_encoder", "value": "auto" },
+          { "name": "t5xxl_name", "type": "MODEL_RESOURCE", "modelCategory": "flux_text_encoder", "value": "auto" },
+          { "name": "text_encoder_dtype", "type": "ENUM", "value": 0, "options": ["auto", "fp16", "bf16", "fp8", "fp32"] }
+        ]
+      },
+      {
+        "id": "LoadFluxVAE",
+        "title": "Load Flux AE/VAE",
+        "runtime": { "backend": "python", "executor": "LoadFluxVAE", "terminal": false, "preview": false, "cache": true },
+        "inputs": [],
+        "outputs": [
+          { "name": "VAE", "type": "VAE" }
+        ],
+        "params": [
+          { "name": "vae_name", "type": "MODEL_RESOURCE", "modelCategory": "flux_vae", "value": "auto" },
+          { "name": "vae_dtype", "type": "ENUM", "value": 0, "options": ["auto", "fp16", "bf16", "fp32"] }
+        ]
+      },
+      {
+        "id": "LoadFluxControlNet",
+        "title": "Load Flux ControlNet",
+        "runtime": { "backend": "python", "executor": "LoadFluxControlNet", "terminal": false, "preview": false, "cache": true },
+        "inputs": [],
+        "outputs": [
+          { "name": "CONTROL_NET", "type": "CONTROL_NET" }
+        ],
+        "params": [
+          { "name": "controlnet_name", "type": "MODEL_RESOURCE", "modelCategory": "flux_controlnet", "value": "auto" }
+        ]
+      }
+    ]
+  },
+  {
+    "category": "Vision AI",
+    "types": [
+      {
+        "id": "LoadVisionModel",
+        "title": "Load YOLO Model",
+        "group": "Loaders",
+        "runtime": { "backend": "python", "executor": "LoadVisionModel", "terminal": false, "preview": false, "cache": true },
+        "inputs": [],
+        "outputs": [
+          { "name": "VISION_MODEL", "type": "VISION_MODEL" }
+        ],
+        "params": [
+          { "name": "model_name", "type": "MODEL_RESOURCE", "modelCategory": "yolo", "value": "auto" },
+          { "name": "task", "type": "ENUM", "value": 0, "options": ["auto", "detect", "segment", "classify", "pose"] },
+          { "name": "device", "type": "ENUM", "value": 0, "options": ["auto", "cpu", "cuda"] },
+          { "name": "half", "type": "BOOLEAN", "value": false }
+        ]
+      },
+      {
+        "id": "DetectObjects",
+        "title": "Detect Objects",
+        "group": "Detection",
+        "runtime": { "backend": "python", "executor": "DetectObjects", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "model", "type": "VISION_MODEL" },
+          { "name": "image", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "DETECTIONS", "type": "DETECTION_LIST" }
+        ],
+        "params": [
+          { "name": "confidence", "type": "FLOAT", "value": 0.25, "min": 0, "max": 1 },
+          { "name": "iou", "type": "FLOAT", "value": 0.45, "min": 0, "max": 1 },
+          { "name": "max_detections", "type": "INT", "value": 100, "min": 1, "max": 1000 },
+          { "name": "image_size", "type": "INT", "value": 640, "min": 32, "max": 4096 },
+          { "name": "classes", "type": "STRING", "value": "" },
+          { "name": "device", "type": "ENUM", "value": 0, "options": ["model_default", "auto", "cpu", "cuda"] },
+          { "name": "half", "type": "BOOLEAN", "value": false }
+        ]
+      },
+      {
+        "id": "DrawDetections",
+        "title": "Draw Detections",
+        "group": "Visualization",
+        "runtime": { "backend": "python", "executor": "DrawDetections", "terminal": false, "preview": true, "cache": true },
+        "inputs": [
+          { "name": "image", "type": "IMAGE" },
+          { "name": "detections", "type": "DETECTION_LIST" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": [
+          { "name": "min_confidence", "type": "FLOAT", "value": 0.25, "min": 0, "max": 1 },
+          { "name": "show_labels", "type": "BOOLEAN", "value": true },
+          { "name": "line_width", "type": "INT", "value": 2, "min": 1, "max": 24 }
+        ]
+      },
+      {
+        "id": "CropByDetection",
+        "title": "Crop By Detection",
+        "group": "Postprocessing",
+        "runtime": { "backend": "python", "executor": "CropByDetection", "terminal": false, "preview": true, "cache": true },
+        "inputs": [
+          { "name": "image", "type": "IMAGE" },
+          { "name": "detections", "type": "DETECTION_LIST" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": [
+          { "name": "index", "type": "INT", "value": 0, "min": 0, "max": 1000 },
+          { "name": "padding", "type": "INT", "value": 16, "min": 0, "max": 2048 },
+          { "name": "min_confidence", "type": "FLOAT", "value": 0.25, "min": 0, "max": 1 },
+          { "name": "no_detection", "type": "ENUM", "value": 0, "options": ["passthrough", "error"] }
+        ]
+      },
+      {
+        "id": "SaveAnalysisJson",
+        "title": "Save Analysis JSON",
+        "group": "IO",
+        "runtime": { "backend": "python", "executor": "SaveAnalysisJson", "terminal": true, "preview": false, "cache": false, "sideEffect": true },
+        "inputs": [
+          { "name": "detections", "type": "DETECTION_LIST" }
+        ],
+        "outputs": [],
+        "params": [
+          { "name": "filename", "type": "STRING", "value": "data/output/vision_analysis.json" }
+        ]
+      }
+    ]
+  },
+  {
+    "category": "Model Patches",
+    "types": [
+      {
+        "id": "LoadLora",
+        "title": "Load LoRA",
+        "runtime": { "backend": "python", "executor": "LoadLora", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "model", "type": "MODEL" },
+          { "name": "clip", "type": "CLIP" }
+        ],
+        "outputs": [
+          { "name": "MODEL", "type": "MODEL" },
+          { "name": "CLIP", "type": "CLIP" }
+        ],
+        "params": [
+          { "name": "lora_name", "type": "MODEL_RESOURCE", "modelCategory": "lora", "value": "auto" },
+          { "name": "strength_model", "type": "FLOAT", "value": 1.0, "min": -4, "max": 4 },
+          { "name": "strength_clip", "type": "FLOAT", "value": 1.0, "min": -4, "max": 4 }
+        ]
+      },
+      {
+        "id": "LoadFluxLora",
+        "title": "Load Flux LoRA",
+        "runtime": { "backend": "python", "executor": "LoadFluxLora", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "model", "type": "MODEL" },
+          { "name": "clip", "type": "CLIP" }
+        ],
+        "outputs": [
+          { "name": "MODEL", "type": "MODEL" },
+          { "name": "CLIP", "type": "CLIP" }
+        ],
+        "params": [
+          { "name": "lora_name", "type": "MODEL_RESOURCE", "modelCategory": "flux_lora", "value": "auto" },
+          { "name": "strength_model", "type": "FLOAT", "value": 1.0, "min": -4, "max": 4 },
+          { "name": "strength_clip", "type": "FLOAT", "value": 1.0, "min": -4, "max": 4 }
         ]
       }
     ]
@@ -307,10 +530,30 @@
         ],
         "params": [
           { "name": "seed", "type": "INT", "value": 123456, "min": 0, "max": 999999999 },
-          { "name": "steps", "type": "INT", "value": 20, "min": 1, "max": 100 },
+          { "name": "steps", "type": "INT", "value": 20, "min": 1, "max": 150 },
           { "name": "cfg", "type": "FLOAT", "value": 7.5, "min": 0, "max": 100 },
           { "name": "sampler", "type": "ENUM", "value": 0, "options": ["euler", "euler_ancestral", "heun", "dpmpp_2m"] },
           { "name": "scheduler", "type": "ENUM", "value": 0, "options": ["normal", "karras", "exponential", "simple"] },
+          { "name": "denoise", "type": "FLOAT", "value": 1.0, "min": 0, "max": 1 }
+        ]
+      },
+      {
+        "id": "FluxSampler",
+        "title": "Flux Sampler",
+        "runtime": { "backend": "python", "executor": "FluxSampler", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "model", "type": "MODEL" },
+          { "name": "positive", "type": "CONDITIONING" },
+          { "name": "negative", "type": "CONDITIONING" },
+          { "name": "latent_image", "type": "LATENT" }
+        ],
+        "outputs": [
+          { "name": "LATENT", "type": "LATENT" }
+        ],
+        "params": [
+          { "name": "seed", "type": "INT", "value": 123456, "min": 0, "max": 999999999 },
+          { "name": "steps", "type": "INT", "value": 28, "min": 1, "max": 100 },
+          { "name": "guidance", "type": "FLOAT", "value": 3.5, "min": 0, "max": 30 },
           { "name": "denoise", "type": "FLOAT", "value": 1.0, "min": 0, "max": 1 }
         ]
       }
@@ -332,6 +575,82 @@
         "params": [
           { "name": "text", "type": "STRING", "value": "beautiful scenery", "multiline": true }
         ]
+      },
+      {
+        "id": "FluxTextEncode",
+        "title": "Flux Text Encode",
+        "runtime": { "backend": "python", "executor": "FluxTextEncode", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "clip", "type": "CLIP" }
+        ],
+        "outputs": [
+          { "name": "CONDITIONING", "type": "CONDITIONING" }
+        ],
+        "params": [
+          { "name": "clip_l", "type": "STRING", "value": "a cinematic photo of a quiet mountain lake at sunrise", "multiline": true },
+          { "name": "t5xxl", "type": "STRING", "value": "a cinematic photo of a quiet mountain lake at sunrise, natural light, detailed atmosphere", "multiline": true },
+          { "name": "guidance", "type": "FLOAT", "value": 3.5, "min": 0, "max": 100 },
+          { "name": "max_sequence_length", "type": "INT", "value": 512, "min": 64, "max": 512 }
+        ]
+      },
+      {
+        "id": "ApplyControlNet",
+        "title": "Apply ControlNet",
+        "runtime": { "backend": "python", "executor": "ApplyControlNet", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "positive", "type": "CONDITIONING" },
+          { "name": "negative", "type": "CONDITIONING" },
+          { "name": "control_net", "type": "CONTROL_NET" },
+          { "name": "image", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "positive", "type": "CONDITIONING" },
+          { "name": "negative", "type": "CONDITIONING" }
+        ],
+        "params": [
+          { "name": "strength", "type": "FLOAT", "value": 1.0, "min": -10, "max": 10 },
+          { "name": "start_percent", "type": "FLOAT", "value": 0.0, "min": 0, "max": 1 },
+          { "name": "end_percent", "type": "FLOAT", "value": 1.0, "min": 0, "max": 1 }
+        ]
+      },
+      {
+        "id": "ApplyFluxControlNet",
+        "title": "Apply Flux ControlNet",
+        "runtime": { "backend": "python", "executor": "ApplyFluxControlNet", "terminal": false, "preview": false, "cache": true },
+        "inputs": [
+          { "name": "positive", "type": "CONDITIONING" },
+          { "name": "negative", "type": "CONDITIONING" },
+          { "name": "control_net", "type": "CONTROL_NET" },
+          { "name": "image", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "positive", "type": "CONDITIONING" },
+          { "name": "negative", "type": "CONDITIONING" }
+        ],
+        "params": [
+          { "name": "strength", "type": "FLOAT", "value": 0.75, "min": 0, "max": 10 },
+          { "name": "start_percent", "type": "FLOAT", "value": 0.0, "min": 0, "max": 1 },
+          { "name": "end_percent", "type": "FLOAT", "value": 0.85, "min": 0, "max": 1 }
+        ]
+      },
+      {
+        "id": "ControlNetPreprocess",
+        "title": "ControlNet Preprocess",
+        "runtime": { "backend": "python", "executor": "ControlNetPreprocess", "terminal": false, "preview": true, "cache": true },
+        "inputs": [
+          { "name": "image", "type": "IMAGE" }
+        ],
+        "outputs": [
+          { "name": "IMAGE", "type": "IMAGE" }
+        ],
+        "params": [
+          { "name": "mode", "type": "ENUM", "value": 0, "options": ["passthrough", "canny", "soft_edge", "lineart", "depth", "pose", "grayscale", "invert"] },
+          { "name": "annotator_path", "type": "MODEL_RESOURCE", "modelCategory": "controlnet_aux", "value": "auto" },
+          { "name": "width", "type": "INT", "value": 512, "min": 0, "max": 4096 },
+          { "name": "height", "type": "INT", "value": 512, "min": 0, "max": 4096 },
+          { "name": "low_threshold", "type": "INT", "value": 100, "min": 0, "max": 255 },
+          { "name": "high_threshold", "type": "INT", "value": 200, "min": 0, "max": 255 }
+        ]
       }
     ]
   },
@@ -349,7 +668,21 @@
         "params": [
           { "name": "width", "type": "INT", "value": 512, "min": 64, "max": 4096 },
           { "name": "height", "type": "INT", "value": 512, "min": 64, "max": 4096 },
-          { "name": "batch_size", "type": "INT", "value": 1, "min": 1, "max": 64 }
+          { "name": "batch_size", "type": "INT", "value": 1, "min": 1, "max": 8 }
+        ]
+      },
+      {
+        "id": "EmptyFluxLatentImage",
+        "title": "Empty Flux Latent Image",
+        "runtime": { "backend": "python", "executor": "EmptyFluxLatentImage", "terminal": false, "preview": false, "cache": true },
+        "inputs": [],
+        "outputs": [
+          { "name": "LATENT", "type": "LATENT" }
+        ],
+        "params": [
+          { "name": "width", "type": "INT", "value": 1024, "min": 64, "max": 4096 },
+          { "name": "height", "type": "INT", "value": 1024, "min": 64, "max": 4096 },
+          { "name": "batch_size", "type": "INT", "value": 1, "min": 1, "max": 4 }
         ]
       }
     ]

@@ -4,5 +4,21 @@
     },
     "ui": {
         "msaaSamples": 4
+    },
+    "models": {
+        "roots": [
+            "E:/AI/fluxmodels"
+        ],
+        "categoryRoots": {
+            "controlnet_aux": [
+                "E:/AI/fluxmodels/controlnet_aux"
+            ],
+            "vision_model": [
+                "E:/AI/visionmodels"
+            ],
+            "yolo": [
+                "E:/AI/visionmodels/yolo"
+            ]
+        }
     }
 }

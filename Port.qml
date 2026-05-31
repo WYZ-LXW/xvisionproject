@@ -77,7 +77,9 @@ Item {
             }
 
             onTriggered: {
-                if (portRoot.connectionModel) {
+                if (portRoot.canvasContext) {
+                    portRoot.canvasContext.disconnectPortWithUndo(portRoot.nodeId, portRoot.portIndex, portRoot.isInput)
+                } else if (portRoot.connectionModel) {
                     portRoot.connectionModel.removeConnectionByPort(portRoot.nodeId, portRoot.portIndex, portRoot.isInput)
                 }
             }

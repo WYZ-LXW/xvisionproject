@@ -4,6 +4,8 @@
 #include "nodeexecutionbackend.h"
 
 #include <QObject>
+#include <QString>
+#include <QVariantMap>
 
 #include <atomic>
 #include <memory>
@@ -20,6 +22,8 @@ public:
     RuntimeResult executeBlocking(const NodeData &node,
                                   const RuntimeValueList &inputs,
                                   std::shared_ptr<std::atomic_bool> cancelFlag);
+    bool freeMemoryBlocking(QString *errorMessage);
+    QVariantMap runtimeStatusBlocking(QString *errorMessage);
     void stopBlocking();
 
 signals:
@@ -29,6 +33,8 @@ private:
     RuntimeResult executeInSessionThread(const NodeData &node,
                                          const RuntimeValueList &inputs,
                                          std::shared_ptr<std::atomic_bool> cancelFlag);
+    bool freeMemoryInSessionThread(QString *errorMessage);
+    QVariantMap runtimeStatusInSessionThread(QString *errorMessage);
     void stopInSessionThread();
     PythonBackendClient *client();
 

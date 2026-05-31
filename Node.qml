@@ -16,6 +16,7 @@ Rectangle {
     property var runtime: ({})
     property var canvasContext: null
     property var dataTypeRegistry: null
+    property var modelCatalog: null
     property var nodeModel: null
     property var connectionModel: null
     property var graphExecutor: null
@@ -84,6 +85,8 @@ Rectangle {
         property real dragStartSceneY: 0
         property real dragStartNodeX: 0
         property real dragStartNodeY: 0
+        property bool dragMoved: false
+        property string dragBeforeSnapshot: ""
 
         Menu {
             id: nodeContextMenu
@@ -116,14 +119,8 @@ Rectangle {
                 }
 
                 onTriggered: {
-                    if (nodeRoot.canvasContext && nodeRoot.canvasContext.selectedNodeId === nodeRoot.nodeId) {
-                        nodeRoot.canvasContext.selectedNodeId = ""
-                    }
-                    if (nodeRoot.connectionModel) {
-                        nodeRoot.connectionModel.removeConnectionsByNode(nodeRoot.nodeId)
-                    }
-                    if (nodeRoot.nodeModel) {
-                        nodeRoot.nodeModel.removeNode(nodeRoot.nodeId)
+                    if (nodeRoot.canvasContext) {
+                        nodeRoot.canvasContext.deleteNodeWithUndo(nodeRoot.nodeId)
                     }
                 }
             }
@@ -135,6 +132,10 @@ Rectangle {
                 dragArea.dragStartSceneY = nodeRoot.y + mouse.y
                 dragArea.dragStartNodeX = nodeRoot.x
                 dragArea.dragStartNodeY = nodeRoot.y
+                dragArea.dragMoved = false
+                dragArea.dragBeforeSnapshot = nodeRoot.canvasContext
+                        ? nodeRoot.canvasContext.beginEditSnapshot()
+                        : ""
                 nodeRoot.nodeClicked(nodeRoot.nodeId)
                 mouse.accepted = true
             } else if (mouse.button === Qt.RightButton) {
@@ -157,9 +158,21 @@ Rectangle {
             if (Math.sqrt(dx * dx + dy * dy) > 3) {
                 nodeRoot.x = dragArea.dragStartNodeX + dx
                 nodeRoot.y = dragArea.dragStartNodeY + dy
+                dragArea.dragMoved = true
                 nodeRoot.nodeDragged(nodeRoot.x, nodeRoot.y)
             }
             mouse.accepted = true
+        }
+
+        onReleased: function(mouse) {
+            if (mouse.button === Qt.LeftButton
+                    && dragArea.dragMoved
+                    && nodeRoot.canvasContext
+                    && dragArea.dragBeforeSnapshot !== "") {
+                nodeRoot.canvasContext.commitEditSnapshot("Move Node", dragArea.dragBeforeSnapshot)
+            }
+            dragArea.dragMoved = false
+            dragArea.dragBeforeSnapshot = ""
         }
     }
 
@@ -336,6 +349,7 @@ Rectangle {
                     param: paramDelegate.modelData
                     showLabel: true
                     compact: true
+                    modelCatalog: nodeRoot.modelCatalog
 
                     onValueEdited: function(editedNodeId, paramName, value) {
                         nodeRoot.updateParamData(paramName, value)
@@ -394,7 +408,9 @@ Rectangle {
     Component.onDestruction: {
         if (nodeRoot.canvasContext) {
             const items = nodeRoot.canvasContext.nodeUIItems
-            delete items[nodeRoot.nodeId]
+            if (items[nodeRoot.nodeId] === nodeRoot) {
+                delete items[nodeRoot.nodeId]
+            }
             nodeRoot.canvasContext.nodeUIItems = items
         }
     }
@@ -412,8 +428,8 @@ Rectangle {
     }
 
     function updateParamData(paramName, value) {
-        if (nodeRoot.nodeModel) {
-            nodeRoot.nodeModel.updateNodeParam(nodeRoot.nodeId, paramName, value)
+        if (nodeRoot.canvasContext) {
+            nodeRoot.canvasContext.updateNodeParamWithUndo(nodeRoot.nodeId, paramName, value)
         }
     }
 

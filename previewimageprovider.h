@@ -17,6 +17,8 @@ public:
     void setImage(const QString &nodeId, const QImage &image);
     void setImage(const QString &documentId, const QString &nodeId, const QImage &image);
     bool hasImage(const QString &documentId, const QString &nodeId) const;
+    void clearDocument(const QString &documentId);
+    void clearAll();
 
 private:
     static QString imageKey(const QString &documentId, const QString &nodeId);

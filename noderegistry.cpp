@@ -3,7 +3,9 @@
 #include "datatyperegistry.h"
 
 #include <QDebug>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -14,14 +16,14 @@
 
 namespace {
 
-QVariantList buildGroupedTypeTree(const QJsonArray &types)
+QVariantList buildGroupedTypeTree(const QVariantList &types)
 {
     bool hasExplicitGroup = false;
-    for (const QJsonValue &typeValue : types) {
-        if (!typeValue.isObject()) {
+    for (const QVariant &typeValue : types) {
+        if (!typeValue.canConvert<QVariantMap>()) {
             continue;
         }
-        if (!typeValue.toObject().value("group").toString().trimmed().isEmpty()) {
+        if (!typeValue.toMap().value("group").toString().trimmed().isEmpty()) {
             hasExplicitGroup = true;
             break;
         }
@@ -33,12 +35,12 @@ QVariantList buildGroupedTypeTree(const QJsonArray &types)
 
     QStringList groupOrder;
     QHash<QString, QVariantList> groupedTypes;
-    for (const QJsonValue &typeValue : types) {
-        if (!typeValue.isObject()) {
+    for (const QVariant &typeValue : types) {
+        if (!typeValue.canConvert<QVariantMap>()) {
             continue;
         }
 
-        QVariantMap typeMap = typeValue.toObject().toVariantMap();
+        QVariantMap typeMap = typeValue.toMap();
         QString groupName = typeMap.value("group").toString().trimmed();
         if (groupName.isEmpty()) {
             groupName = QStringLiteral("Other");
@@ -64,7 +66,41 @@ QVariantList buildGroupedTypeTree(const QJsonArray &types)
     return groups;
 }
 
+QVariantList sourceTaggedTypes(const QJsonArray &types, const NodeSchemaSource &source)
+{
+    QVariantList result;
+    for (const QJsonValue &typeValue : types) {
+        if (!typeValue.isObject()) {
+            continue;
+        }
+        QVariantMap typeMap = typeValue.toObject().toVariantMap();
+        typeMap["source"] = source.toVariantMap();
+        result.append(typeMap);
+    }
+    return result;
+}
+
+QString displayPath(const QString &path)
+{
+    if (path.startsWith(QStringLiteral(":/"))) {
+        return path;
+    }
+    return QDir::toNativeSeparators(path);
+}
+
 } // namespace
+
+QVariantMap NodeSchemaSource::toVariantMap() const
+{
+    QVariantMap map;
+    map["id"] = id;
+    map["title"] = title;
+    map["version"] = version;
+    map["rootPath"] = rootPath;
+    map["manifestPath"] = manifestPath;
+    map["builtIn"] = builtIn;
+    return map;
+}
 
 QVariantMap NodeSchema::toVariantMap() const
 {
@@ -72,6 +108,7 @@ QVariantMap NodeSchema::toVariantMap() const
     map["id"] = id;
     map["title"] = title;
     map["category"] = category;
+    map["source"] = source.toVariantMap();
     map["inputs"] = inputs;
     map["outputs"] = outputs;
     map["params"] = params;
@@ -79,7 +116,7 @@ QVariantMap NodeSchema::toVariantMap() const
     return map;
 }
 
-NodeSchema NodeSchema::fromVariantMap(const QVariantMap &map, const QString &category)
+NodeSchema NodeSchema::fromVariantMap(const QVariantMap &map, const QString &category, const NodeSchemaSource &source)
 {
     NodeSchema schema;
     schema.raw = map;
@@ -89,6 +126,7 @@ NodeSchema NodeSchema::fromVariantMap(const QVariantMap &map, const QString &cat
         schema.title = schema.id;
     }
     schema.category = category;
+    schema.source = source;
     schema.inputs = map.value("inputs").toList();
     schema.outputs = map.value("outputs").toList();
     schema.params = map.value("params").toList();
@@ -145,6 +183,25 @@ QVariantList NodeSchemaRegistry::getSchemaIssues() const
     return issues;
 }
 
+QVariantList NodeSchemaRegistry::getSchemaSources() const
+{
+    QVariantList sources;
+    for (const NodeSchemaSource &source : m_sources) {
+        sources.append(source.toVariantMap());
+    }
+    return sources;
+}
+
+QVariantList NodeSchemaRegistry::getPlugins() const
+{
+    return m_pluginRegistry.getPlugins();
+}
+
+QVariantList NodeSchemaRegistry::getPluginIssues() const
+{
+    return m_pluginRegistry.getIssues();
+}
+
 bool NodeSchemaRegistry::hasSchemaErrors() const
 {
     for (const NodeSchemaIssue &issue : m_issues) {
@@ -174,9 +231,12 @@ void NodeSchemaRegistry::loadSources()
 {
     m_nodeTypeTree.clear();
     m_schemas.clear();
+    m_sources.clear();
     m_issues.clear();
 
-    loadJsonSource(":/config/nodes_config.json");
+    m_pluginRegistry.reload();
+    loadBuiltInSources();
+    loadPluginSources();
     validateLoadedSchemas();
 
     qDebug() << "NodeSchemaRegistry: loaded node schemas:" << m_schemas.size();
@@ -189,15 +249,55 @@ void NodeSchemaRegistry::loadSources()
     }
 }
 
-void NodeSchemaRegistry::loadJsonSource(const QString &path)
+void NodeSchemaRegistry::loadBuiltInSources()
+{
+    NodeSchemaSource source;
+    source.id = QStringLiteral("core");
+    source.title = QStringLiteral("Core");
+    source.version = QStringLiteral("0.1.0");
+    source.rootPath = QStringLiteral(":/config");
+    source.builtIn = true;
+    m_sources.append(source);
+
+    loadJsonSource(QStringLiteral(":/config/nodes_config.json"), source);
+}
+
+void NodeSchemaRegistry::loadPluginSources()
+{
+    for (const PluginRegistryIssue &issue : m_pluginRegistry.issues()) {
+        appendIssue(issue.isError() ? NodeSchemaIssue::Error : NodeSchemaIssue::Warning,
+                    issue.code,
+                    issue.pluginId,
+                    issue.location,
+                    issue.message);
+    }
+
+    for (const PluginManifest &plugin : m_pluginRegistry.enabledPlugins()) {
+        NodeSchemaSource source;
+        source.id = plugin.id;
+        source.title = plugin.name;
+        source.version = plugin.version;
+        source.manifestPath = plugin.manifestPath;
+        source.rootPath = plugin.rootPath;
+        source.builtIn = false;
+
+        m_sources.append(source);
+        for (const QString &nodeFile : plugin.nodeFiles) {
+            const QString nodeConfigPath = QDir(source.rootPath).filePath(nodeFile);
+            loadJsonSource(QFileInfo(nodeConfigPath).absoluteFilePath(), source);
+        }
+    }
+}
+
+void NodeSchemaRegistry::loadJsonSource(const QString &path, const NodeSchemaSource &source)
 {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         appendIssue(NodeSchemaIssue::Error,
                     "config_open_failed",
                     {},
-                    path,
-                    QString("Failed to open node config: %1").arg(path));
+                    displayPath(path),
+                    QString("Failed to open node config: %1").arg(displayPath(path)));
         return;
     }
 
@@ -207,7 +307,7 @@ void NodeSchemaRegistry::loadJsonSource(const QString &path)
         appendIssue(NodeSchemaIssue::Error,
                     "config_parse_failed",
                     {},
-                    path,
+                    displayPath(path),
                     QString("Failed to parse node config: %1").arg(parseError.errorString()));
         return;
     }
@@ -216,8 +316,8 @@ void NodeSchemaRegistry::loadJsonSource(const QString &path)
         appendIssue(NodeSchemaIssue::Error,
                     "config_root_not_array",
                     {},
-                    path,
-                    QString("Node config must be a JSON array: %1").arg(path));
+                    displayPath(path),
+                    QString("Node config must be a JSON array: %1").arg(displayPath(path)));
         return;
     }
 
@@ -255,9 +355,11 @@ void NodeSchemaRegistry::loadJsonSource(const QString &path)
 
         const QJsonArray types = categoryObject.value("types").toArray();
         QVariantMap categoryView = categoryObject.toVariantMap();
-        categoryView["types"] = types.toVariantList();
+        categoryView["source"] = source.toVariantMap();
+        const QVariantList typesView = sourceTaggedTypes(types, source);
+        categoryView["types"] = typesView;
 
-        const QVariantList groupedTypes = buildGroupedTypeTree(types);
+        const QVariantList groupedTypes = buildGroupedTypeTree(typesView);
         if (!groupedTypes.isEmpty()) {
             categoryView["groups"] = groupedTypes;
         }
@@ -275,7 +377,7 @@ void NodeSchemaRegistry::loadJsonSource(const QString &path)
             }
 
             const QVariantMap typeMap = typeValue.toObject().toVariantMap();
-            const NodeSchema schema = NodeSchema::fromVariantMap(typeMap, category);
+            const NodeSchema schema = NodeSchema::fromVariantMap(typeMap, category, source);
             registerSchema(schema);
         }
     }
@@ -293,11 +395,15 @@ void NodeSchemaRegistry::registerSchema(const NodeSchema &schema)
     }
 
     if (m_schemas.contains(schema.id)) {
+        const NodeSchema existingSchema = m_schemas.value(schema.id);
         appendIssue(NodeSchemaIssue::Error,
                     "duplicate_node_type",
                     schema.id,
                     "id",
-                    QString("Duplicate node schema ignored: %1").arg(schema.id));
+                    QString("Duplicate node schema ignored: %1 from %2. Already provided by %3.")
+                        .arg(schema.id,
+                             schema.source.title.isEmpty() ? schema.source.id : schema.source.title,
+                             existingSchema.source.title.isEmpty() ? existingSchema.source.id : existingSchema.source.title));
         return;
     }
 
@@ -450,7 +556,8 @@ void NodeSchemaRegistry::validateParams(const NodeSchema &schema)
                         "Parameter must declare a widget/data type.");
         }
 
-        if (type == "enum" && !param.value("options").canConvert<QVariantList>()) {
+        if (type.compare(QStringLiteral("ENUM"), Qt::CaseInsensitive) == 0
+            && !param.value("options").canConvert<QVariantList>()) {
             appendIssue(NodeSchemaIssue::Warning,
                         "enum_param_without_options",
                         schema.id,

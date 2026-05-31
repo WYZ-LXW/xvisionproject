@@ -14,6 +14,7 @@ class CameraControl : public QObject
     Q_OBJECT
 public:
     explicit CameraControl(QObject *parent = nullptr);
+    ~CameraControl() override;
 
 public:
     // Q_PROPERTY(type name READ name WRITE setName NOTIFY nameChanged FINAL)
@@ -23,9 +24,9 @@ public:
 private:
     mpapi::IMPSizectorS* m_Device=nullptr;
 
-    int m_isDeviceOpened;
-    bool m_isDeviceInited;
-    bool m_snapRet;
+    int m_isDeviceOpened = -1;
+    bool m_isDeviceInited = false;
+    bool m_snapRet = false;
 
 private:
     void initDevice();

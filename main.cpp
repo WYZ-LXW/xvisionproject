@@ -1,6 +1,8 @@
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlEngine>
 #include <QQuickStyle>
 #include <QSurfaceFormat>       // 引入表面格式设置头文件
 
@@ -12,15 +14,20 @@
 #include <QProcessEnvironment>
 #include <QVariantMap>
 
-#include "cameracontrol.h"
+// #include "cameracontrol.h"
 #include "nodemodel.h"
 #include "connectionmodel.h"
 #include "workflowmanager.h"
+#include "workflowdocumentmanager.h"
 #include "graphexecutor.h"
 #include "noderegistry.h"
 #include "datatyperegistry.h"
+#include "modelresourcecatalog.h"
+#include "workflowtemplatecatalog.h"
 
 #include "previewimageprovider.h"
+
+#include <memory>
 
 // Shared preview provider used by local C++ executors.
 PreviewImageProvider *g_imageProvider = nullptr;
@@ -79,47 +86,53 @@ int main(int argc, char *argv[])
     QSurfaceFormat::setDefaultFormat(format);
 
     QGuiApplication app(argc, argv);
+    QCoreApplication::setOrganizationName(QStringLiteral("Sizector"));
+    QCoreApplication::setApplicationName(QStringLiteral("SizectorCameraProject2"));
 
 
     // 强制使用 Fusion 风格，避免原生控件样式限制
     QQuickStyle::setStyle("Fusion");
 
 
-    auto *cameraS = new CameraControl(&app);
+    // auto *cameraS = new CameraControl(&app);
 
-    DataTypeRegistry cppDataTypeRegistry;
+    auto cppDataTypeRegistry = std::make_unique<DataTypeRegistry>();
+    auto cppNodeRegistry = std::make_unique<NodeSchemaRegistry>();
+    auto cppModelResourceCatalog = std::make_unique<ModelResourceCatalog>(projectRoot());
+    auto cppWorkflowTemplateCatalog = std::make_unique<WorkflowTemplateCatalog>(projectRoot());
+    auto cppDocumentManager = std::make_unique<WorkflowDocumentManager>(cppNodeRegistry.get());
 
-    NodeSchemaRegistry cppNodeRegistry;
+    QQmlEngine::setObjectOwnership(cppDataTypeRegistry.get(), QQmlEngine::CppOwnership);
+    QQmlEngine::setObjectOwnership(cppNodeRegistry.get(), QQmlEngine::CppOwnership);
+    QQmlEngine::setObjectOwnership(cppModelResourceCatalog.get(), QQmlEngine::CppOwnership);
+    QQmlEngine::setObjectOwnership(cppWorkflowTemplateCatalog.get(), QQmlEngine::CppOwnership);
+    QQmlEngine::setObjectOwnership(cppDocumentManager.get(), QQmlEngine::CppOwnership);
 
-    // 【新增】：实例化 C++ 数据模型，并暴露给 QML
-    NodeModel cppNodeModel(&cppNodeRegistry);
-
-    // 【新增】：实例化连线模型并暴露给 QML
-    ConnectionModel cppConnectionModel;
-
-    // 【新增】：实例化工作流管理器并暴露给 QML
-    WorkflowManager cppWorkflowManager(&cppNodeModel, &cppConnectionModel);
-
-    // 【新增】：实例化执行引擎并暴露给 QML
-    GraphExecutor cppGraphExecutor(&cppNodeModel, &cppConnectionModel);
-
+    int exitCode = 0;
+    {
     QQmlApplicationEngine engine;
 
-    engine.rootContext()->setContextProperty("cameraS", cameraS);
-    engine.rootContext()->setContextProperty("CppDataTypeRegistry", &cppDataTypeRegistry);
-    engine.rootContext()->setContextProperty("CppNodeRegistry", &cppNodeRegistry);
-    engine.rootContext()->setContextProperty("CppNodeModel", &cppNodeModel);
-    engine.rootContext()->setContextProperty("CppConnectionModel", &cppConnectionModel);
-    engine.rootContext()->setContextProperty("CppWorkflowManager", &cppWorkflowManager);
-    engine.rootContext()->setContextProperty("CppGraphExecutor", &cppGraphExecutor);
+    // engine.rootContext()->setContextProperty("cameraS", cameraS);
+    engine.rootContext()->setContextProperty("CppDataTypeRegistry", cppDataTypeRegistry.get());
+    engine.rootContext()->setContextProperty("CppNodeRegistry", cppNodeRegistry.get());
+    engine.rootContext()->setContextProperty("CppModelResourceCatalog", cppModelResourceCatalog.get());
+    engine.rootContext()->setContextProperty("CppWorkflowTemplateCatalog", cppWorkflowTemplateCatalog.get());
+    engine.rootContext()->setContextProperty("CppDocumentManager", cppDocumentManager.get());
+    engine.rootContext()->setContextProperty("CppNodeModel", cppDocumentManager->currentNodeModel());
+    engine.rootContext()->setContextProperty("CppConnectionModel", cppDocumentManager->currentConnectionModel());
+    engine.rootContext()->setContextProperty("CppWorkflowManager", cppDocumentManager->currentWorkflowManager());
+    engine.rootContext()->setContextProperty("CppGraphExecutor", cppDocumentManager->currentGraphExecutor());
 
     engine.setInitialProperties({
-        {"dataTypeRegistry", QVariant::fromValue(static_cast<QObject *>(&cppDataTypeRegistry))},
-        {"nodeRegistry", QVariant::fromValue(static_cast<QObject *>(&cppNodeRegistry))},
-        {"nodeModel", QVariant::fromValue(static_cast<QObject *>(&cppNodeModel))},
-        {"connectionModel", QVariant::fromValue(static_cast<QObject *>(&cppConnectionModel))},
-        {"workflowManager", QVariant::fromValue(static_cast<QObject *>(&cppWorkflowManager))},
-        {"graphExecutor", QVariant::fromValue(static_cast<QObject *>(&cppGraphExecutor))}
+        {"documentManager", QVariant::fromValue(static_cast<QObject *>(cppDocumentManager.get()))},
+        {"dataTypeRegistry", QVariant::fromValue(static_cast<QObject *>(cppDataTypeRegistry.get()))},
+        {"nodeRegistry", QVariant::fromValue(static_cast<QObject *>(cppNodeRegistry.get()))},
+        {"modelCatalog", QVariant::fromValue(static_cast<QObject *>(cppModelResourceCatalog.get()))},
+        {"workflowTemplates", QVariant::fromValue(static_cast<QObject *>(cppWorkflowTemplateCatalog.get()))},
+        {"nodeModel", QVariant::fromValue(cppDocumentManager->currentNodeModel())},
+        {"connectionModel", QVariant::fromValue(cppDocumentManager->currentConnectionModel())},
+        {"workflowManager", QVariant::fromValue(cppDocumentManager->currentWorkflowManager())},
+        {"graphExecutor", QVariant::fromValue(cppDocumentManager->currentGraphExecutor())}
     });
 
     // 【新增】：实例化图像提供者，并以 "workflow" 为前缀注册到 QML 引擎
@@ -140,5 +153,10 @@ int main(int argc, char *argv[])
         Qt::QueuedConnection);
     engine.load(url);
 
-    return app.exec();
+    exitCode = app.exec();
+    cppDocumentManager->shutdownRuntimes();
+    g_imageProvider = nullptr;
+    }
+
+    return exitCode;
 }

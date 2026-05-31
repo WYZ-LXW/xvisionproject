@@ -10,14 +10,15 @@ Popup {
     property var nodeTypes: []
     property var filteredNodes: []
     property point spawnScenePos: Qt.point(0, 0)
+    property string activeCategory: ""
 
     signal nodeSelected(var typeDef, point scenePos)
 
     modal: false
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-    width: 280
-    height: Math.min(420, searchField.implicitHeight + nodeList.contentHeight + 24)
+    width: 360
+    height: Math.min(500, searchField.implicitHeight + nodeList.contentHeight + 84)
 
     background: Rectangle {
         color: "#2d2d2d"
@@ -33,7 +34,7 @@ Popup {
         TextField {
             id: searchField
             Layout.fillWidth: true
-            placeholderText: "Search nodes"
+            placeholderText: "Search nodes by name, type, port, category"
             color: "#ffffff"
             font.pixelSize: 12
             selectByMouse: true
@@ -55,6 +56,30 @@ Popup {
             Keys.onUpPressed: nodeList.decrementCurrentIndex()
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+
+            ComboBox {
+                id: categoryFilter
+                Layout.fillWidth: true
+                model: popupRoot.categoryOptions()
+                textRole: "label"
+                valueRole: "id"
+                currentIndex: 0
+                onActivated: function(index) {
+                    popupRoot.activeCategory = currentValue || ""
+                    popupRoot.updateFilter(searchField.text)
+                }
+            }
+
+            Label {
+                text: popupRoot.filteredNodes.length + " nodes"
+                color: "#888888"
+                font.pixelSize: 10
+            }
+        }
+
         ListView {
             id: nodeList
             Layout.fillWidth: true
@@ -69,7 +94,7 @@ Popup {
                 required property var modelData
 
                 width: ListView.view ? ListView.view.width : 0
-                height: 34
+                height: 46
                 radius: 3
                 color: nodeMouse.containsMouse || ListView.isCurrentItem ? "#3e3e3e" : "transparent"
 
@@ -95,7 +120,7 @@ Popup {
                     }
 
                     Label {
-                        text: nodeRow.modelData.category
+                        text: nodeRow.modelData.detail
                         color: "#888888"
                         font.pixelSize: 10
                         elide: Text.ElideRight
@@ -117,6 +142,9 @@ Popup {
 
     onOpened: {
         searchField.text = ""
+        activeCategory = ""
+        categoryFilter.model = categoryOptions()
+        categoryFilter.currentIndex = 0
         updateFilter("")
         nodeList.currentIndex = -1
         searchField.forceActiveFocus()
@@ -141,6 +169,9 @@ Popup {
         for (let i = 0; i < popupRoot.nodeTypes.length; ++i) {
             const category = popupRoot.nodeTypes[i]
             const categoryName = category.category || "Other"
+            if (popupRoot.activeCategory !== "" && categoryName !== popupRoot.activeCategory) {
+                continue
+            }
             const groups = category.groups || []
 
             if (groups.length > 0) {
@@ -167,15 +198,58 @@ Popup {
         const title = typeDef.title || typeDef.id || ""
         const id = typeDef.id || ""
         const path = groupName !== "" ? categoryName + " / " + groupName : categoryName
-        if (needle === ""
-                || title.toLowerCase().indexOf(needle) >= 0
-                || id.toLowerCase().indexOf(needle) >= 0
-                || path.toLowerCase().indexOf(needle) >= 0) {
+        const ports = popupRoot.portSummary(typeDef)
+        const runtime = typeDef.runtime || {}
+        const source = typeDef.source && typeDef.source.title ? typeDef.source.title : ""
+        const searchText = [
+            title,
+            id,
+            path,
+            ports,
+            runtime.backend || "",
+            runtime.executor || "",
+            source
+        ].join(" ").toLowerCase()
+        const tokens = needle.split(/\s+/).filter(function(token) { return token !== "" })
+        let matched = tokens.length === 0
+        if (!matched) {
+            matched = true
+            for (let i = 0; i < tokens.length; ++i) {
+                if (searchText.indexOf(tokens[i]) < 0) {
+                    matched = false
+                    break
+                }
+            }
+        }
+        if (matched) {
             result.push({
                 category: path,
+                detail: path + " | " + id + (ports !== "" ? " | " + ports : ""),
                 title: title,
                 typeDef: typeDef
             })
         }
+    }
+
+    function portSummary(typeDef) {
+        const inputs = typeDef.inputs || []
+        const outputs = typeDef.outputs || []
+        const parts = []
+        for (let i = 0; i < inputs.length && i < 3; ++i) {
+            parts.push(inputs[i].type || "ANY")
+        }
+        for (let j = 0; j < outputs.length && j < 3; ++j) {
+            parts.push(outputs[j].type || "ANY")
+        }
+        return parts.join(" ")
+    }
+
+    function categoryOptions() {
+        const options = [{ label: "All categories", id: "" }]
+        for (let i = 0; i < popupRoot.nodeTypes.length; ++i) {
+            const categoryName = popupRoot.nodeTypes[i].category || "Other"
+            options.push({ label: categoryName, id: categoryName })
+        }
+        return options
     }
 }

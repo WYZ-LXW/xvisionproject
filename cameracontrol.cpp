@@ -8,6 +8,11 @@ CameraControl::CameraControl(QObject *parent)
 
 }
 
+CameraControl::~CameraControl()
+{
+    closeDevice();
+}
+
 void CameraControl::initDevice()
 {
     closeDevice();
@@ -30,6 +35,10 @@ int CameraControl::openDevice()
     int deviceCount = 0;
     bool rtv;
 
+    if (!m_Device) {
+        return -1;
+    }
+
     if(m_Device->UpdateDeviceList()){
         deviceCount = m_Device->GetDeviceCount();
     }
@@ -40,6 +49,9 @@ int CameraControl::openDevice()
         // delete m_Device;
         // m_Device = nullptr;
         mpapi::MPSizectorS_Factory::DestructInstance(m_Device);
+        m_Device = nullptr;
+        m_isDeviceOpened = -1;
+        m_isDeviceInited = false;
         return -1;          // 后续考虑枚举返回值 TODO
     }
 
@@ -53,6 +65,9 @@ int CameraControl::openDevice()
     if(!rtv){
         // QMetaObject::invokeMethod(this, "showMessage", Q_ARG(QString, "Open Device Failed"));
         mpapi::MPSizectorS_Factory::DestructInstance(m_Device);
+        m_Device = nullptr;
+        m_isDeviceOpened = -1;
+        m_isDeviceInited = false;
         return -1;
     }
 
@@ -67,7 +82,22 @@ int CameraControl::openDevice()
 
 void CameraControl::closeDevice()
 {
+    if (!m_Device) {
+        m_isDeviceOpened = -1;
+        m_isDeviceInited = false;
+        m_snapRet = false;
+        return;
+    }
 
+    if (m_isDeviceOpened == 0) {
+        m_Device->Close();
+    }
+
+    mpapi::MPSizectorS_Factory::DestructInstance(m_Device);
+    m_Device = nullptr;
+    m_isDeviceOpened = -1;
+    m_isDeviceInited = false;
+    m_snapRet = false;
 }
 
 int CameraControl::Capture()

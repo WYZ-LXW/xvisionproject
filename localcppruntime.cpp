@@ -2,14 +2,22 @@
 
 #include "graphcompiler.h"
 #include "localexecutionworker.h"
+#include "modelpreflightvalidator.h"
 #include "previewimageprovider.h"
 #include "runtimecontract.h"
+#include "workspacepaths.h"
 
 #include <QSet>
 #include <QThread>
 #include <QVariantMap>
 
 extern PreviewImageProvider *g_imageProvider;
+
+namespace {
+
+std::atomic_bool g_gpuExecutionLocked = false;
+
+} // namespace
 
 LocalCppRuntime::LocalCppRuntime(NodeModel *nodeModel, ConnectionModel *connModel, QObject *parent)
     : GraphRuntime(parent), m_nodeModel(nodeModel), m_connModel(connModel)
@@ -28,22 +36,16 @@ LocalCppRuntime::LocalCppRuntime(NodeModel *nodeModel, ConnectionModel *connMode
 
 LocalCppRuntime::~LocalCppRuntime()
 {
-    cancelExecution();
-    if (m_workerThread) {
-        m_workerThread->quit();
-        m_workerThread->wait();
-    }
-    if (m_pythonBackendSession) {
-        m_pythonBackendSession->stopBlocking();
-    }
-    if (m_pythonBackendThread) {
-        m_pythonBackendThread->quit();
-        m_pythonBackendThread->wait();
-    }
+    shutdownRuntime();
 }
 
 void LocalCppRuntime::executeGraph()
 {
+    if (m_shutdown) {
+        emit executionError("Runtime is shutting down.");
+        return;
+    }
+
     if (m_running) {
         emit executionError("Workflow is already running.");
         return;
@@ -55,7 +57,7 @@ void LocalCppRuntime::executeGraph()
     }
 
     m_nodeModel->resetExecutionStates();
-    const ExecutionPlan plan = GraphCompiler::compile(createSnapshot());
+    ExecutionPlan plan = GraphCompiler::compile(createSnapshot());
     if (!plan.isValid()) {
         applyValidationIssues(plan);
         emit executionValidationFailed(RuntimeContract::issuesToVariantList(plan.issues));
@@ -63,8 +65,25 @@ void LocalCppRuntime::executeGraph()
         return;
     }
 
+    const QList<RuntimeValidationIssue> preflightIssues = ModelPreflightValidator::validate(plan.snapshot,
+                                                                                           plan.activeNodeIds,
+                                                                                           WorkspacePaths::workspaceRoot());
+    plan.issues += preflightIssues;
+    if (!plan.isValid()) {
+        applyValidationIssues(plan);
+        emit executionValidationFailed(RuntimeContract::issuesToVariantList(plan.issues));
+        emit executionError(plan.errorMessage());
+        return;
+    }
+
+    if (!acquireExecutionLock()) {
+        emit executionError("Another workflow is already using the AI runtime. Queue the workflow or wait for the current run to finish.");
+        return;
+    }
+
     m_cancelFlag = std::make_shared<std::atomic_bool>(false);
     startWorker(plan);
+    emitPreflightWarnings(preflightIssues);
 }
 
 void LocalCppRuntime::cancelExecution()
@@ -98,6 +117,21 @@ void LocalCppRuntime::setDocumentId(const QString &documentId)
     emit documentIdChanged();
 }
 
+bool LocalCppRuntime::releaseBackendAfterRun() const
+{
+    return m_releaseBackendAfterRun;
+}
+
+void LocalCppRuntime::setReleaseBackendAfterRun(bool release)
+{
+    if (m_releaseBackendAfterRun == release) {
+        return;
+    }
+
+    m_releaseBackendAfterRun = release;
+    emit releaseBackendAfterRunChanged();
+}
+
 bool LocalCppRuntime::hasPreviewImage(const QString &documentId, const QString &nodeId) const
 {
     return g_imageProvider && g_imageProvider->hasImage(documentId, nodeId);
@@ -105,22 +139,40 @@ bool LocalCppRuntime::hasPreviewImage(const QString &documentId, const QString &
 
 void LocalCppRuntime::handleWorkerFinished(const QStringList &executionOrder)
 {
-    emit executionFinished(executionOrder);
     cleanupWorker();
+    if (m_releaseBackendAfterRun) {
+        releasePythonBackendMemory(false,
+                                   "backend_memory_released_after_run",
+                                   "Python backend memory released after workflow run.",
+                                   "backend_free_after_run_failed");
+    }
+    emit executionFinished(executionOrder);
 }
 
 void LocalCppRuntime::handleWorkerError(const QString &errorMessage)
 {
-    clearExecutionCache();
-    emit executionError(errorMessage);
+    m_executionCache.clear();
     cleanupWorker();
+    if (m_releaseBackendAfterRun) {
+        releasePythonBackendMemory(false,
+                                   "backend_memory_released_after_run",
+                                   "Python backend memory released after workflow run.",
+                                   "backend_free_after_run_failed");
+    }
+    emit executionError(errorMessage);
 }
 
 void LocalCppRuntime::handleWorkerCanceled()
 {
-    clearExecutionCache();
-    emit executionCanceled();
+    m_executionCache.clear();
     cleanupWorker();
+    if (m_releaseBackendAfterRun) {
+        releasePythonBackendMemory(false,
+                                   "backend_memory_released_after_run",
+                                   "Python backend memory released after workflow run.",
+                                   "backend_free_after_run_failed");
+    }
+    emit executionCanceled();
 }
 
 void LocalCppRuntime::handleWorkerNodeStateChanged(const QString &nodeId, const QString &state, const QString &message)
@@ -191,24 +243,51 @@ void LocalCppRuntime::applyValidationIssues(const ExecutionPlan &plan)
     }
 }
 
+void LocalCppRuntime::emitPreflightWarnings(const QList<RuntimeValidationIssue> &issues)
+{
+    for (const RuntimeValidationIssue &issue : issues) {
+        if (issue.isError()) {
+            continue;
+        }
+        QVariantMap diagnostic = issue.toVariantMap();
+        diagnostic["source"] = QStringLiteral("Preflight");
+        emit runtimeDiagnostic(diagnostic);
+    }
+}
+
 void LocalCppRuntime::cleanupWorker()
 {
-    if (m_workerThread) {
-        m_workerThread->quit();
+    QPointer<QThread> workerThread = m_workerThread;
+    if (workerThread) {
+        workerThread->quit();
+        if (workerThread != QThread::currentThread()) {
+            workerThread->wait();
+        }
+        if (m_workerThread.data() == workerThread.data()) {
+            m_workerThread.clear();
+        }
     }
     m_worker.clear();
     m_cancelFlag.reset();
+    releaseExecutionLock();
     setRunning(false);
 }
 
 void LocalCppRuntime::clearExecutionCache()
 {
     m_executionCache.clear();
+    if (m_nodeModel) {
+        m_nodeModel->resetExecutionStates();
+    }
     emitRuntimeInfo("cache_cleared", "Execution cache cleared.");
 }
 
 void LocalCppRuntime::restartPythonBackend()
 {
+    if (m_shutdown) {
+        return;
+    }
+
     if (m_running) {
         emitRuntimeInfo("backend_restart_skipped", "Python backend cannot restart while execution is running.");
         return;
@@ -218,7 +297,80 @@ void LocalCppRuntime::restartPythonBackend()
         m_pythonBackendSession->stopBlocking();
     }
     m_executionCache.clear();
+    if (m_nodeModel) {
+        m_nodeModel->resetExecutionStates();
+    }
     emitRuntimeInfo("backend_restarted", "Python backend restarted and execution cache cleared.");
+}
+
+bool LocalCppRuntime::freePythonBackendMemory()
+{
+    if (m_shutdown) {
+        return false;
+    }
+
+    return releasePythonBackendMemory(true,
+                                      "backend_memory_released",
+                                      "Python backend memory released and execution cache cleared.",
+                                      "backend_free_failed");
+}
+
+QVariantMap LocalCppRuntime::pythonBackendStatus()
+{
+    QVariantMap status;
+    status["documentId"] = m_documentId;
+    status["running"] = m_running;
+
+    if (m_running) {
+        status["backendStarted"] = true;
+        status["statusUnavailable"] = true;
+        status["message"] = "Backend status is unavailable while the workflow is running.";
+        return status;
+    }
+
+    QString errorMessage;
+    if (m_pythonBackendSession) {
+        const QVariantMap backendStatus = m_pythonBackendSession->runtimeStatusBlocking(&errorMessage);
+        for (auto it = backendStatus.cbegin(); it != backendStatus.cend(); ++it) {
+            status.insert(it.key(), it.value());
+        }
+    } else {
+        status["backendStarted"] = false;
+    }
+    if (!errorMessage.isEmpty()) {
+        status["statusError"] = errorMessage;
+    }
+    return status;
+}
+
+void LocalCppRuntime::shutdownRuntime()
+{
+    if (m_shutdown) {
+        return;
+    }
+    m_shutdown = true;
+
+    cancelExecution();
+    if (m_workerThread) {
+        m_workerThread->quit();
+        m_workerThread->wait();
+        m_workerThread.clear();
+    }
+    m_worker.clear();
+    m_cancelFlag.reset();
+    releaseExecutionLock();
+    setRunning(false);
+
+    if (m_pythonBackendSession) {
+        m_pythonBackendSession->stopBlocking();
+    }
+    if (m_pythonBackendThread) {
+        m_pythonBackendThread->quit();
+        m_pythonBackendThread->wait();
+        m_pythonBackendThread.clear();
+    }
+    m_pythonBackendSession.clear();
+    m_executionCache.clear();
 }
 
 void LocalCppRuntime::setRunning(bool running)
@@ -238,4 +390,54 @@ void LocalCppRuntime::emitRuntimeInfo(const QString &code, const QString &messag
     diagnostic["code"] = code;
     diagnostic["message"] = message;
     emit runtimeDiagnostic(diagnostic);
+}
+
+bool LocalCppRuntime::releasePythonBackendMemory(bool resetNodeStates,
+                                                 const QString &successCode,
+                                                 const QString &successMessage,
+                                                 const QString &failedCode)
+{
+    if (m_shutdown) {
+        return false;
+    }
+
+    if (m_running) {
+        emitRuntimeInfo("backend_free_skipped", "Python backend memory cannot be released while execution is running.");
+        return false;
+    }
+
+    QString errorMessage;
+    const bool released = !m_pythonBackendSession || m_pythonBackendSession->freeMemoryBlocking(&errorMessage);
+    if (!released) {
+        emitRuntimeInfo(failedCode, QString("Failed to release Python backend memory: %1").arg(errorMessage));
+        return false;
+    }
+
+    m_executionCache.clear();
+    if (resetNodeStates && m_nodeModel) {
+        m_nodeModel->resetExecutionStates();
+    }
+    emitRuntimeInfo(successCode, successMessage);
+    return true;
+}
+
+bool LocalCppRuntime::acquireExecutionLock()
+{
+    bool expected = false;
+    if (!g_gpuExecutionLocked.compare_exchange_strong(expected, true)) {
+        return false;
+    }
+
+    m_holdsExecutionLock = true;
+    return true;
+}
+
+void LocalCppRuntime::releaseExecutionLock()
+{
+    if (!m_holdsExecutionLock) {
+        return;
+    }
+
+    m_holdsExecutionLock = false;
+    g_gpuExecutionLocked.store(false);
 }

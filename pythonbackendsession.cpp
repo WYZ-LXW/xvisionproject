@@ -39,6 +39,60 @@ RuntimeResult PythonBackendSession::executeBlocking(const NodeData &node,
     return result;
 }
 
+bool PythonBackendSession::freeMemoryBlocking(QString *errorMessage)
+{
+    if (QThread::currentThread() == thread()) {
+        return freeMemoryInSessionThread(errorMessage);
+    }
+
+    bool released = false;
+    QString localError;
+    const bool invoked = QMetaObject::invokeMethod(
+        this,
+        [this, &released, &localError]() {
+            released = freeMemoryInSessionThread(&localError);
+        },
+        Qt::BlockingQueuedConnection);
+
+    if (!invoked) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("Failed to invoke Python backend session.");
+        }
+        return false;
+    }
+    if (errorMessage) {
+        *errorMessage = localError;
+    }
+    return released;
+}
+
+QVariantMap PythonBackendSession::runtimeStatusBlocking(QString *errorMessage)
+{
+    if (QThread::currentThread() == thread()) {
+        return runtimeStatusInSessionThread(errorMessage);
+    }
+
+    QVariantMap status;
+    QString localError;
+    const bool invoked = QMetaObject::invokeMethod(
+        this,
+        [this, &status, &localError]() {
+            status = runtimeStatusInSessionThread(&localError);
+        },
+        Qt::BlockingQueuedConnection);
+
+    if (!invoked) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("Failed to invoke Python backend session.");
+        }
+        return {};
+    }
+    if (errorMessage) {
+        *errorMessage = localError;
+    }
+    return status;
+}
+
 void PythonBackendSession::stopBlocking()
 {
     if (QThread::currentThread() == thread()) {
@@ -58,6 +112,21 @@ RuntimeResult PythonBackendSession::executeInSessionThread(const NodeData &node,
     const RuntimeResult result = backend->execute(node, inputs);
     backend->setCancelFlag(nullptr);
     return result;
+}
+
+bool PythonBackendSession::freeMemoryInSessionThread(QString *errorMessage)
+{
+    return client()->freeMemory(errorMessage);
+}
+
+QVariantMap PythonBackendSession::runtimeStatusInSessionThread(QString *errorMessage)
+{
+    if (!m_client) {
+        QVariantMap status;
+        status["backendStarted"] = false;
+        return status;
+    }
+    return m_client->runtimeStatus(errorMessage);
 }
 
 void PythonBackendSession::stopInSessionThread()

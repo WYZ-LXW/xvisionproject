@@ -60,3 +60,27 @@ bool PreviewImageProvider::hasImage(const QString &documentId, const QString &no
     QMutexLocker locker(&m_mutex);
     return m_images.contains(imageKey(documentId, nodeId));
 }
+
+void PreviewImageProvider::clearDocument(const QString &documentId)
+{
+    const QString cleanDocumentId = documentId.trimmed();
+    if (cleanDocumentId.isEmpty()) {
+        return;
+    }
+
+    QMutexLocker locker(&m_mutex);
+    const QString prefix = cleanDocumentId + '/';
+    for (auto it = m_images.begin(); it != m_images.end();) {
+        if (it.key().startsWith(prefix)) {
+            it = m_images.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void PreviewImageProvider::clearAll()
+{
+    QMutexLocker locker(&m_mutex);
+    m_images.clear();
+}

@@ -236,7 +236,24 @@ stable, it can be split into a separate project if needed.
   the C++ models/runtimes exposed to QML, preventing dangling QML references
   during shutdown.
 
-Next recommended step: replace the snapshot-based tab bridge with real
-`WorkflowDocument` objects owned by a document manager, then make queue/history
-run immutable document snapshots without loading them into the visible canvas.
+### 2026-05-30
+
+- Added real per-tab `WorkflowDocument` ownership through `WorkflowDocumentManager`.
+  Each tab now owns its own `NodeModel`, `ConnectionModel`, `WorkflowManager`, and
+  runtime instance instead of sharing one visible graph model.
+- Added document-scoped undo/redo infrastructure. The first implementation uses
+  compact workflow snapshot commands, so add/delete/move nodes, connect/disconnect
+  ports, and parameter edits can be undone per tab while preserving the existing
+  dirty-state comparison against the saved clean snapshot.
+- Load/queue snapshot replacement clears the current tab's undo stack so a user
+  cannot accidentally undo back into a previous file or transient queued graph.
+- Aligned the C++/QML model resource catalog with the Python model catalog for
+  Flux ControlNet resources.
+- Retired the old C++ AI placeholder executor route from the local executor
+  factory. AI node execution is now expected to go through the Python backend,
+  while the local C++ factory remains focused on native image operators.
+
+Next recommended step: harden the command layer with focused command types where
+needed, then continue AI expansion with Flux ControlNet/img2img combinations,
+depth/pose/lineart preprocessors, and eventually SDXL.
 

@@ -10,6 +10,7 @@ ColumnLayout {
 
     property string nodeId: ""
     property var param: ({})
+    property var modelCatalog: null
     property bool showLabel: true
     property bool compact: false
 
@@ -40,7 +41,7 @@ ColumnLayout {
         id: controlLoader
 
         Layout.fillWidth: true
-        Layout.preferredHeight: controlLoader.loadedImplicitHeight
+        Layout.preferredHeight: Math.max(24, controlLoader.item ? controlLoader.item.implicitHeight : controlLoader.loadedImplicitHeight)
 
         property bool initializing: false
         property real loadedImplicitHeight: 24
@@ -51,6 +52,7 @@ ColumnLayout {
             case "FLOAT": return floatFieldComponent
             case "BOOLEAN": return checkBoxComponent
             case "ENUM": return comboBoxComponent
+            case "MODEL_RESOURCE": return modelResourceComponent
             case "FILE_SELECTOR": return fileSelectorComponent
             case "STRING": return stringFieldComponent
             default: return stringFieldComponent
@@ -307,6 +309,262 @@ ColumnLayout {
     }
 
     Component {
+        id: modelResourceComponent
+
+        ColumnLayout {
+            id: modelResourceRoot
+
+            property string paramValue: "auto"
+            property string modelCategory: ""
+            property var modelCatalog: null
+            property var options: []
+            property var resourceInfo: ({})
+            property bool manualMode: false
+
+            spacing: 4
+            implicitHeight: modelResourceLayout.implicitHeight
+
+            ColumnLayout {
+                id: modelResourceLayout
+
+                width: parent.width
+                spacing: 4
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+
+                    ComboBox {
+                        id: modelResourceBox
+
+                        Layout.fillWidth: true
+                        implicitHeight: 24
+                        model: modelResourceRoot.options
+                        textRole: "label"
+                        currentIndex: modelResourceRoot.optionIndex(modelResourceRoot.paramValue)
+
+                        contentItem: Text {
+                            text: modelResourceBox.displayText
+                            color: "#cccccc"
+                            font.pixelSize: 11
+                            verticalAlignment: Text.AlignVCenter
+                            leftPadding: 8
+                            elide: Text.ElideLeft
+                        }
+
+                        background: Rectangle {
+                            color: "#2d2d2d"
+                            border.color: modelResourceBox.down ? "#4a9eff" : "#555555"
+                            radius: 2
+                        }
+
+                        onActivated: function(index) {
+                            const option = modelResourceRoot.options[index]
+                            if (!option) {
+                                return
+                            }
+                            if (option.value === "__manual__") {
+                                modelResourceRoot.manualMode = true
+                                manualPathField.forceActiveFocus()
+                                return
+                            }
+                            modelResourceRoot.manualMode = false
+                            modelResourceRoot.paramValue = option.value
+                        }
+                    }
+
+                    Button {
+                        id: modelRescanButton
+
+                        Layout.preferredWidth: 28
+                        Layout.preferredHeight: 24
+                        text: "R"
+                        enabled: modelResourceRoot.modelCatalog !== null
+
+                        background: Rectangle {
+                            color: modelRescanButton.hovered ? "#4a9eff" : "#2d2d2d"
+                            border.color: modelRescanButton.down ? "#ffffff" : "#555555"
+                            radius: 2
+                        }
+
+                        contentItem: Text {
+                            text: modelRescanButton.text
+                            color: modelRescanButton.hovered ? "#ffffff" : "#cccccc"
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            font.pixelSize: 10
+                            font.bold: true
+                        }
+
+                        ToolTip.visible: modelRescanButton.hovered
+                        ToolTip.text: "Rescan models"
+
+                        onClicked: {
+                            if (modelResourceRoot.modelCatalog) {
+                                modelResourceRoot.modelCatalog.reload()
+                                modelResourceRoot.refreshOptions()
+                            }
+                        }
+                    }
+                }
+
+                TextField {
+                    id: manualPathField
+
+                    Layout.fillWidth: true
+                    visible: modelResourceRoot.manualMode
+                    implicitHeight: visible ? 24 : 0
+                    text: modelResourceRoot.paramValue === "auto" ? "" : modelResourceRoot.paramValue
+                    color: "#cccccc"
+                    font.pixelSize: 11
+                    selectByMouse: true
+
+                    background: Rectangle {
+                        color: "#1e1e1e"
+                        border.color: manualPathField.activeFocus ? "#4a9eff" : "#404040"
+                        radius: 2
+                    }
+
+                    onEditingFinished: {
+                        const clean = manualPathField.text.trim()
+                        modelResourceRoot.paramValue = clean === "" ? "auto" : clean
+                        modelResourceRoot.refreshOptions()
+                    }
+
+                    Connections {
+                        target: modelResourceRoot
+
+                        function onParamValueChanged() {
+                            if (!manualPathField.activeFocus) {
+                                manualPathField.text = modelResourceRoot.paramValue === "auto" ? "" : modelResourceRoot.paramValue
+                            }
+                        }
+                    }
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    visible: modelResourceRoot.resourceCount() === 0
+                    text: "No " + modelResourceRoot.categoryLabel() + " models found"
+                    color: "#8a8a8a"
+                    font.pixelSize: 10
+                    elide: Text.ElideRight
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    visible: modelResourceRoot.resourceStatusText() !== ""
+                    text: modelResourceRoot.resourceStatusText()
+                    color: modelResourceRoot.resourceSeverityColor()
+                    font.pixelSize: 10
+                    wrapMode: Text.Wrap
+                }
+            }
+
+            onModelCatalogChanged: refreshOptions()
+            onModelCategoryChanged: refreshOptions()
+            onParamValueChanged: {
+                manualMode = isManualValue(paramValue)
+                refreshOptions()
+            }
+
+            Connections {
+                target: modelResourceRoot.modelCatalog
+
+                function onCatalogChanged() {
+                    modelResourceRoot.refreshOptions()
+                }
+            }
+
+            Component.onCompleted: refreshOptions()
+
+            function refreshOptions() {
+                if (modelResourceRoot.modelCatalog && modelResourceRoot.modelCategory !== "") {
+                    modelResourceRoot.options = modelResourceRoot.modelCatalog.selectorOptions(modelResourceRoot.modelCategory,
+                                                                                               modelResourceRoot.paramValue)
+                    modelResourceRoot.resourceInfo = modelResourceRoot.modelCatalog.resourceInfo(modelResourceRoot.modelCategory,
+                                                                                                 modelResourceRoot.paramValue)
+                } else {
+                    modelResourceRoot.options = [
+                        { label: "Auto", value: "auto", kind: "auto" },
+                        { label: "Manual path...", value: "__manual__", kind: "manual_action" }
+                    ]
+                    modelResourceRoot.resourceInfo = ({ statusText: "" })
+                }
+            }
+
+            function optionIndex(value) {
+                for (let i = 0; i < modelResourceRoot.options.length; ++i) {
+                    if (modelResourceRoot.options[i].value === value) {
+                        return i
+                    }
+                }
+                return 0
+            }
+
+            function resourceCount() {
+                if (!modelResourceRoot.modelCatalog || modelResourceRoot.modelCategory === "") {
+                    return 0
+                }
+                return modelResourceRoot.modelCatalog.resources(modelResourceRoot.modelCategory).length
+            }
+
+            function categoryLabel() {
+                switch (modelResourceRoot.modelCategory) {
+                case "checkpoint": return "checkpoint"
+                case "vae": return "VAE"
+                case "clip": return "CLIP"
+                case "lora": return "LoRA"
+                case "controlnet": return "ControlNet"
+                case "flux_controlnet": return "Flux ControlNet"
+                case "flux_model": return "Flux model"
+                case "flux_text_encoder": return "Flux text encoder"
+                case "flux_vae": return "Flux AE/VAE"
+                case "flux_lora": return "Flux LoRA"
+                case "controlnet_aux": return "ControlNet annotator"
+                case "vision_model": return "vision"
+                case "yolo": return "YOLO"
+                case "sam": return "SAM"
+                case "ocr": return "OCR"
+                case "flux": return "Flux"
+                default: return "model"
+                }
+            }
+
+            function resourceStatusText() {
+                if (!modelResourceRoot.resourceInfo) {
+                    return ""
+                }
+                return modelResourceRoot.resourceInfo.statusText || ""
+            }
+
+            function resourceSeverityColor() {
+                const severity = modelResourceRoot.resourceInfo ? modelResourceRoot.resourceInfo.severity : "info"
+                if (severity === "error") {
+                    return "#ff8f8f"
+                }
+                if (severity === "warning") {
+                    return "#fbbf24"
+                }
+                return "#8a8a8a"
+            }
+
+            function isManualValue(value) {
+                if (value === undefined || value === null) {
+                    return false
+                }
+                const clean = String(value).trim().toLowerCase()
+                if (clean === "" || clean === "auto" || clean === "default" || clean === "<auto>") {
+                    return false
+                }
+                const index = optionIndex(value)
+                const option = modelResourceRoot.options[index]
+                return index <= 0 || (option && option.kind === "manual")
+            }
+        }
+    }
+
+    Component {
         id: fileSelectorComponent
 
         RowLayout {
@@ -415,6 +673,8 @@ ColumnLayout {
         editorRoot.setLoadedControlProperty(loaded, "options", editorRoot.param ? editorRoot.param.options : undefined)
         editorRoot.setLoadedControlProperty(loaded, "multiline", editorRoot.param ? editorRoot.param.multiline === true : false)
         editorRoot.setLoadedControlProperty(loaded, "nameFilters", editorRoot.param && editorRoot.param.nameFilters ? editorRoot.param.nameFilters : undefined)
+        editorRoot.setLoadedControlProperty(loaded, "modelCatalog", editorRoot.modelCatalog)
+        editorRoot.setLoadedControlProperty(loaded, "modelCategory", editorRoot.param && editorRoot.param.modelCategory ? editorRoot.param.modelCategory : "")
         controlLoader.initializing = false
     }
 }
